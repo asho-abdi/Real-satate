@@ -11,6 +11,7 @@ import {
   unitBuildingFilter,
 } from '../../services/access.service.js';
 import { logActivity } from '../../services/activity.service.js';
+import { formatDateOnly, parseDateOnly } from '../../utils/dateOnly.js';
 
 const router = Router();
 router.use(authenticate);
@@ -34,6 +35,8 @@ function serialize(b) {
   return {
     ...b,
     commercialType,
+    leaseStart: formatDateOnly(b.leaseStart) || b.leaseStart,
+    leaseEnd: b.leaseEnd ? formatDateOnly(b.leaseEnd) || b.leaseEnd : null,
     monthlyRent: Number(b.monthlyRent),
     discount: Number(b.discount || 0),
     securityDeposit: Number(b.securityDeposit || 0),
@@ -140,6 +143,10 @@ router.post(
         400,
       );
     }
+    const startDate = parseDateOnly(leaseStart);
+    if (!startDate) throw new AppError('leaseStart must be a valid date (YYYY-MM-DD)', 400);
+    const endDate = leaseEnd ? parseDateOnly(leaseEnd) : null;
+    if (leaseEnd && !endDate) throw new AppError('leaseEnd must be a valid date (YYYY-MM-DD)', 400);
 
     const unit = await prisma.unit.findFirst({
       where: { id: unitId, deletedAt: null },
@@ -194,8 +201,8 @@ router.post(
           paymentFrequency: freq(paymentFrequency),
           gracePeriodDays: Math.max(0, Number(gracePeriodDays) || 0),
           notes: notes ? String(notes).trim() : null,
-          leaseStart: new Date(leaseStart),
-          leaseEnd: leaseEnd ? new Date(leaseEnd) : null,
+          leaseStart: startDate,
+          leaseEnd: endDate,
           rentFreeMonths: Math.max(0, Number(rentFreeMonths) || 0),
           rentDueDay: rentDueDay != null && rentDueDay !== '' ? Number(rentDueDay) : null,
           status: 'ACTIVE',
@@ -223,7 +230,11 @@ router.post(
         unitId,
         action: 'LEASE_CREATED',
         summary: `Lease created for ${created.businessName}`,
-        meta: { leaseStart, leaseEnd: leaseEnd || null, monthlyRent: Number(rent) },
+        meta: {
+          leaseStart: formatDateOnly(startDate),
+          leaseEnd: endDate ? formatDateOnly(endDate) : null,
+          monthlyRent: Number(rent),
+        },
         actorId: req.user.id,
       });
 
@@ -258,7 +269,7 @@ router.post(
         where: { id: existing.id },
         data: {
           status: 'ENDED',
-          leaseEnd: new Date(leaseEnd),
+          leaseEnd: parseDateOnly(leaseEnd) || new Date(leaseEnd),
           endedAt: new Date(),
           endReason: reasonText ? String(reasonText).trim() : null,
           ...(notes !== undefined && !reasonText
@@ -316,6 +327,11 @@ router.post(
     if (!leaseStart || !leaseEnd) {
       throw new AppError('leaseStart and leaseEnd are required for renewal', 400);
     }
+    const renewStart = parseDateOnly(leaseStart);
+    const renewEnd = parseDateOnly(leaseEnd);
+    if (!renewStart || !renewEnd) {
+      throw new AppError('leaseStart and leaseEnd must be valid dates (YYYY-MM-DD)', 400);
+    }
 
     const rent = monthlyRent !== undefined ? Number(monthlyRent) : Number(existing.monthlyRent);
     const disc = discount !== undefined ? Number(discount) : Number(existing.discount);
@@ -325,7 +341,7 @@ router.post(
         where: { id: existing.id },
         data: {
           status: 'ENDED',
-          leaseEnd: new Date(leaseStart),
+          leaseEnd: renewStart,
           endedAt: new Date(),
           endReason: 'Renewed — replaced by new lease term',
         },
@@ -352,8 +368,8 @@ router.post(
               ? Math.max(0, Number(gracePeriodDays) || 0)
               : existing.gracePeriodDays || 0,
           notes: notes !== undefined ? (notes ? String(notes).trim() : null) : existing.notes,
-          leaseStart: new Date(leaseStart),
-          leaseEnd: new Date(leaseEnd),
+          leaseStart: renewStart,
+          leaseEnd: renewEnd,
           status: 'ACTIVE',
         },
         include: businessInclude,
@@ -427,6 +443,28 @@ router.patch(
 
     const nextStatus = status !== undefined ? String(status).toUpperCase() : undefined;
 
+    let nextLeaseStart;
+    let nextLeaseEnd;
+    if (leaseStart !== undefined) {
+      nextLeaseStart = parseDateOnly(leaseStart);
+      if (!nextLeaseStart) throw new AppError('leaseStart must be a valid date (YYYY-MM-DD)', 400);
+    }
+    if (leaseEnd !== undefined) {
+      if (leaseEnd === null || leaseEnd === '') nextLeaseEnd = null;
+      else {
+        nextLeaseEnd = parseDateOnly(leaseEnd);
+        if (!nextLeaseEnd) throw new AppError('leaseEnd must be a valid date (YYYY-MM-DD)', 400);
+      }
+    }
+
+    const termsChanged =
+      monthlyRent !== undefined ||
+      discount !== undefined ||
+      leaseStart !== undefined ||
+      leaseEnd !== undefined ||
+      req.body?.rentFreeMonths !== undefined ||
+      req.body?.rentDueDay !== undefined;
+
     const business = await prisma.$transaction(async (tx) => {
       const updated = await tx.business.update({
         where: { id: existing.id },
@@ -451,8 +489,17 @@ router.patch(
             gracePeriodDays: Math.max(0, Number(gracePeriodDays) || 0),
           }),
           ...(notes !== undefined && { notes: notes ? String(notes).trim() : null }),
-          ...(leaseStart !== undefined && { leaseStart: new Date(leaseStart) }),
-          ...(leaseEnd !== undefined && { leaseEnd: leaseEnd ? new Date(leaseEnd) : null }),
+          ...(leaseStart !== undefined && { leaseStart: nextLeaseStart }),
+          ...(leaseEnd !== undefined && { leaseEnd: nextLeaseEnd }),
+          ...(req.body?.rentFreeMonths !== undefined && {
+            rentFreeMonths: Math.max(0, Number(req.body.rentFreeMonths) || 0),
+          }),
+          ...(req.body?.rentDueDay !== undefined && {
+            rentDueDay:
+              req.body.rentDueDay != null && req.body.rentDueDay !== ''
+                ? Number(req.body.rentDueDay)
+                : null,
+          }),
           ...(nextStatus !== undefined && { status: nextStatus }),
           ...(nextStatus === 'ENDED' && {
             endedAt: new Date(),
@@ -478,6 +525,19 @@ router.patch(
           actorId: req.user.id,
         });
       } else {
+        if (termsChanged) {
+          const full = await tx.business.findFirst({
+            where: { id: existing.id },
+            include: { payments: true, rentReceipts: { include: { allocations: true } } },
+          });
+          await materializeLeaseSchedule(tx, {
+            kind: 'BUSINESS',
+            lease: full,
+            tenantId: null,
+            businessId: existing.id,
+            unitId: existing.unitId,
+          });
+        }
         await logActivity({
           tx,
           entityType: 'BUSINESS',
@@ -485,6 +545,16 @@ router.patch(
           unitId: existing.unitId,
           action: 'LEASE_UPDATED',
           summary: `Lease details updated for ${updated.businessName}`,
+          meta: {
+            previous: {
+              leaseStart: formatDateOnly(existing.leaseStart),
+              leaseEnd: formatDateOnly(existing.leaseEnd) || null,
+            },
+            next: {
+              leaseStart: formatDateOnly(updated.leaseStart),
+              leaseEnd: formatDateOnly(updated.leaseEnd) || null,
+            },
+          },
           actorId: req.user.id,
         });
       }

@@ -7,7 +7,15 @@
  * Advance allocations overlay paid amounts without changing cash income.
  */
 
+import { formatDateOnly, parseDateOnly } from '../utils/dateOnly.js';
+
 const TZ = 'Africa/Nairobi';
+
+/** Normalize lease date inputs so month keys use the entered calendar day. */
+function asLeaseDate(value) {
+  if (value == null || value === '') return null;
+  return parseDateOnly(value) || new Date(value);
+}
 
 export function money(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -26,7 +34,13 @@ function partsInZone(date, timeZone = TZ) {
 }
 
 export function monthKeyFromDate(date, timeZone = TZ) {
-  const { y, m } = partsInZone(date, timeZone);
+  const normalized = asLeaseDate(date) || date;
+  // Prefer calendar YYYY-MM from Nairobi so date-only values never shift months.
+  if (timeZone === TZ) {
+    const ymd = formatDateOnly(normalized, TZ);
+    if (ymd) return ymd.slice(0, 7);
+  }
+  const { y, m } = partsInZone(normalized, timeZone);
   return `${y}-${String(m).padStart(2, '0')}`;
 }
 
@@ -47,12 +61,19 @@ function lastDayOfMonth(year, monthIndex0) {
 export function dueDateForMonth(monthKey, dueDay, timeZone = TZ) {
   const [y, m] = String(monthKey).split('-').map(Number);
   const day = Math.min(Math.max(1, Number(dueDay) || 1), lastDayOfMonth(y, m - 1));
-  return new Date(`${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}T00:00:00+03:00`);
+  const ymd = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  // Noon Nairobi (same civil day as noon UTC for this use) avoids ISO day-shift.
+  return parseDateOnly(ymd) || new Date(`${ymd}T12:00:00+03:00`);
 }
 
 export function resolveDueDay(leaseStart, rentDueDay, timeZone = TZ) {
   if (rentDueDay != null && Number(rentDueDay) > 0) return Math.min(31, Number(rentDueDay));
-  return partsInZone(leaseStart, timeZone).d;
+  const normalized = asLeaseDate(leaseStart) || leaseStart;
+  if (timeZone === TZ) {
+    const ymd = formatDateOnly(normalized, TZ);
+    if (ymd) return Number(ymd.slice(8, 10));
+  }
+  return partsInZone(normalized, timeZone).d;
 }
 
 /**
@@ -61,12 +82,13 @@ export function resolveDueDay(leaseStart, rentDueDay, timeZone = TZ) {
  */
 export function leaseMonthKeys({ leaseStart, leaseEnd, throughMonth, timeZone = TZ }) {
   if (!leaseStart) return [];
-  const startKey = monthKeyFromDate(leaseStart, timeZone);
-  const dueDay = resolveDueDay(leaseStart, null, timeZone);
+  const start = asLeaseDate(leaseStart);
+  const startKey = monthKeyFromDate(start || leaseStart, timeZone);
+  const dueDay = resolveDueDay(start || leaseStart, null, timeZone);
   const asOfKey = throughMonth || monthKeyFromDate(new Date(), timeZone);
   const endExclusive = leaseEnd
     ? (() => {
-        const end = new Date(leaseEnd);
+        const end = asLeaseDate(leaseEnd) || new Date(leaseEnd);
         const endDay = new Date(end);
         endDay.setHours(0, 0, 0, 0);
         let key = startKey;

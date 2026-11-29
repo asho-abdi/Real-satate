@@ -8,6 +8,7 @@ import {
   leaseMonthKeys,
   money,
 } from '../src/services/leaseSchedule.service.js';
+import { formatDateOnly } from '../src/utils/dateOnly.js';
 
 const asOf = '2026-11-22T12:00:00+03:00';
 
@@ -154,4 +155,37 @@ test('Scenario F: renewal is a new term; old months stay on prior lease object',
 
 test('addMonthsKey crosses years', () => {
   assert.equal(addMonthsKey('2025-11', 2), '2026-01');
+});
+
+test('Test A: mid-month historical commencement bills from that month with matching due day', () => {
+  const schedule = buildLeaseSchedule(
+    {
+      leaseStart: '2025-03-15',
+      createdAt: '2026-11-29',
+      monthlyRent: 40000,
+      discount: 0,
+    },
+    [],
+    { asOf: '2025-04-01T12:00:00+03:00', throughMonth: '2025-04' },
+  );
+  assert.equal(schedule.periods[0].month, '2025-03');
+  assert.equal(formatDateOnly(schedule.periods[0].dueDate), '2025-03-15');
+  assert.equal(schedule.rentDueDay, 15);
+  assert.equal(schedule.registeredAt, '2026-11-29');
+  assert.ok(schedule.periods.some((p) => p.month === '2025-04'));
+});
+
+test('paid periods are preserved when rebuilding schedule with existing payments', () => {
+  const schedule = buildLeaseSchedule(
+    { leaseStart: '2025-03-15', monthlyRent: 40000 },
+    [
+      { month: '2025-03', amountDue: 40000, amountPaid: 40000, status: 'PAID' },
+      { month: '2025-04', amountDue: 40000, amountPaid: 0, status: 'UNPAID' },
+    ],
+    { asOf: '2025-04-20T12:00:00+03:00', throughMonth: '2025-04' },
+  );
+  assert.equal(schedule.periods[0].amountPaid, 40000);
+  assert.equal(schedule.periods[0].status, 'PAID');
+  assert.equal(schedule.periods[1].amountPaid, 0);
+  assert.equal(schedule.periods[1].outstanding, 40000);
 });

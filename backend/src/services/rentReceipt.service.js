@@ -39,13 +39,58 @@ export function scheduleForLease(lease) {
 }
 
 /**
+ * Decide whether an obsolete MonthlyPayment may be removed after a lease-date edit.
+ * Safe only when: outside allowed months, zero paid, no rent allocations, no finance docs.
+ */
+export function canSafelyRemoveObsoletePayment(row, allowedMonths) {
+  if (!row?.id || !row?.month) return false;
+  if (allowedMonths instanceof Set ? allowedMonths.has(row.month) : allowedMonths?.has?.(row.month)) {
+    return false;
+  }
+  if (money(row.amountPaid) > 0) return false;
+  if (row.receiptNumber) return false;
+  return true;
+}
+
+/**
+ * Remove obsolete unpaid rent months after leaseStart/end changes.
+ * Skips any row with payments, allocations, or linked finance documents.
+ */
+export async function pruneObsoleteUnpaidPayments(tx, { existingPayments, allowedMonths }) {
+  const removed = [];
+  for (const row of existingPayments || []) {
+    if (!canSafelyRemoveObsoletePayment(row, allowedMonths)) continue;
+
+    const allocCount = await tx.rentAllocation.count({
+      where: { monthlyPaymentId: row.id },
+    });
+    if (allocCount > 0) continue;
+
+    const docCount = await tx.financeDocument.count({
+      where: {
+        sourceId: row.id,
+        sourceType: { in: ['MONTHLY_PAYMENT', 'MONTHLY_INVOICE'] },
+      },
+    });
+    if (docCount > 0) continue;
+
+    await tx.monthlyPayment.delete({ where: { id: row.id } });
+    removed.push({ id: row.id, month: row.month });
+  }
+  return removed;
+}
+
+/**
  * Upsert obligation rows for generated months without rewriting paid history.
+ * Also removes unpaid orphan months outside the current lease window
+ * (e.g. after leaseStart was corrected forward). Paid rows are never deleted.
  */
 export async function materializeLeaseSchedule(tx, party) {
   const lease = party.lease;
   const schedule = buildLeaseSchedule(lease, lease.payments || []);
   const whereParty = partyWhere(party);
   const existing = new Map((lease.payments || []).map((p) => [p.month, p]));
+  const allowedMonths = new Set(schedule.periods.map((p) => p.month));
 
   for (const period of schedule.periods) {
     const row = existing.get(period.month);
@@ -84,6 +129,11 @@ export async function materializeLeaseSchedule(tx, party) {
       });
     }
   }
+
+  await pruneObsoleteUnpaidPayments(tx, {
+    existingPayments: [...existing.values()],
+    allowedMonths,
+  });
 
   const refreshed = party.tenantId
     ? await tx.tenant.findFirst({

@@ -1,6 +1,11 @@
 import prisma from '../config/database.js';
 import { asNumber } from '../utils/paymentMethod.js';
 import { commercialTypeFromUsage } from '../utils/commercialType.js';
+import { formatDateOnly } from '../utils/dateOnly.js';
+import {
+  dueDateForMonth,
+  resolveDueDay,
+} from './leaseSchedule.service.js';
 import {
   loadLeaseParty,
   materializeLeaseSchedule,
@@ -192,8 +197,9 @@ export async function buildStatement(party, filters = {}) {
       where: { tenantId: tenant.id },
       orderBy: { month: 'asc' },
     });
+    const dueDay = resolveDueDay(tenant.leaseStart, tenant.rentDueDay);
     for (const p of payments) {
-      const dueDate = `${p.month}-01`;
+      const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
       const label = monthLabel(p.month);
       const rentFree = Boolean(p.isRentFree) || p.status === 'RENT_FREE';
       push(lines, {
@@ -333,8 +339,9 @@ export async function buildStatement(party, filters = {}) {
       where: { businessId: business.id },
       orderBy: { month: 'asc' },
     });
+    const dueDay = resolveDueDay(business.leaseStart, business.rentDueDay);
     for (const p of payments) {
-      const dueDate = `${p.month}-01`;
+      const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
       const label = monthLabel(p.month);
       const rentFree = Boolean(p.isRentFree) || p.status === 'RENT_FREE';
       push(lines, {

@@ -11,6 +11,7 @@ import {
   assertUnitBuildingAccess,
   unitBuildingFilter,
 } from '../../services/access.service.js';
+import { formatDateOnly, parseDateOnly } from '../../utils/dateOnly.js';
 
 const router = Router();
 router.use(authenticate);
@@ -28,6 +29,8 @@ function serialize(t) {
   if (!t) return t;
   return {
     ...t,
+    leaseStart: formatDateOnly(t.leaseStart) || t.leaseStart,
+    leaseEnd: t.leaseEnd ? formatDateOnly(t.leaseEnd) || t.leaseEnd : null,
     monthlyRent: Number(t.monthlyRent),
     discount: Number(t.discount),
     rentFreeMonths: Number(t.rentFreeMonths || 0),
@@ -77,6 +80,10 @@ router.post(
     if (!fullName || !phone || !idNumber || !unitId || !leaseStart) {
       throw new AppError('fullName, phone, idNumber, unitId, and leaseStart are required', 400);
     }
+    const startDate = parseDateOnly(leaseStart);
+    if (!startDate) throw new AppError('leaseStart must be a valid date (YYYY-MM-DD)', 400);
+    const endDate = leaseEnd ? parseDateOnly(leaseEnd) : null;
+    if (leaseEnd && !endDate) throw new AppError('leaseEnd must be a valid date (YYYY-MM-DD)', 400);
 
     const unit = await prisma.unit.findFirst({
       where: { id: unitId, deletedAt: null },
@@ -109,8 +116,8 @@ router.post(
           unitId,
           monthlyRent: rent,
           discount: disc,
-          leaseStart: new Date(leaseStart),
-          leaseEnd: leaseEnd ? new Date(leaseEnd) : null,
+          leaseStart: startDate,
+          leaseEnd: endDate,
           rentFreeMonths: Math.max(0, Number(rentFreeMonths) || 0),
           rentDueDay: rentDueDay != null && rentDueDay !== '' ? Number(rentDueDay) : null,
           status: 'ACTIVE',
@@ -137,10 +144,10 @@ router.post(
         entityId: created.id,
         unitId,
         action: 'LEASE_CREATED',
-        summary: `Lease created for ${created.fullName} commencing ${String(leaseStart).slice(0, 10)}`,
+        summary: `Lease created for ${created.fullName} commencing ${formatDateOnly(startDate)}`,
         meta: {
-          leaseStart,
-          leaseEnd: leaseEnd || null,
+          leaseStart: formatDateOnly(startDate),
+          leaseEnd: endDate ? formatDateOnly(endDate) : null,
           registeredAt: created.createdAt,
           monthlyRent: Number(rent),
           rentFreeMonths: Number(created.rentFreeMonths || 0),
@@ -192,6 +199,20 @@ router.patch(
       rentFreeMonths !== undefined ||
       rentDueDay !== undefined;
 
+    let nextLeaseStart;
+    let nextLeaseEnd;
+    if (leaseStart !== undefined) {
+      nextLeaseStart = parseDateOnly(leaseStart);
+      if (!nextLeaseStart) throw new AppError('leaseStart must be a valid date (YYYY-MM-DD)', 400);
+    }
+    if (leaseEnd !== undefined) {
+      if (leaseEnd === null || leaseEnd === '') nextLeaseEnd = null;
+      else {
+        nextLeaseEnd = parseDateOnly(leaseEnd);
+        if (!nextLeaseEnd) throw new AppError('leaseEnd must be a valid date (YYYY-MM-DD)', 400);
+      }
+    }
+
     const tenant = await prisma.tenant.update({
       where: { id: existing.id },
       data: {
@@ -211,8 +232,8 @@ router.patch(
         }),
         ...(monthlyRent !== undefined && { monthlyRent }),
         ...(discount !== undefined && { discount }),
-        ...(leaseStart !== undefined && { leaseStart: new Date(leaseStart) }),
-        ...(leaseEnd !== undefined && { leaseEnd: leaseEnd ? new Date(leaseEnd) : null }),
+        ...(leaseStart !== undefined && { leaseStart: nextLeaseStart }),
+        ...(leaseEnd !== undefined && { leaseEnd: nextLeaseEnd }),
         ...(rentFreeMonths !== undefined && {
           rentFreeMonths: Math.max(0, Number(rentFreeMonths) || 0),
         }),
@@ -228,7 +249,7 @@ router.patch(
       await prisma.$transaction(async (tx) => {
         const full = await tx.tenant.findFirst({
           where: { id: existing.id },
-          include: { payments: true },
+          include: { payments: true, rentReceipts: { include: { allocations: true } } },
         });
         await materializeLeaseSchedule(tx, {
           kind: 'TENANT',
@@ -246,14 +267,14 @@ router.patch(
           summary: `Lease terms updated for ${existing.fullName}`,
           meta: {
             previous: {
-              leaseStart: existing.leaseStart,
-              leaseEnd: existing.leaseEnd,
+              leaseStart: formatDateOnly(existing.leaseStart),
+              leaseEnd: formatDateOnly(existing.leaseEnd) || null,
               monthlyRent: Number(existing.monthlyRent),
               rentFreeMonths: Number(existing.rentFreeMonths || 0),
             },
             next: {
-              leaseStart: tenant.leaseStart,
-              leaseEnd: tenant.leaseEnd,
+              leaseStart: formatDateOnly(tenant.leaseStart),
+              leaseEnd: formatDateOnly(tenant.leaseEnd) || null,
               monthlyRent: Number(tenant.monthlyRent),
               rentFreeMonths: Number(tenant.rentFreeMonths || 0),
             },

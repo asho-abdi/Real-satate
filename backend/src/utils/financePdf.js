@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 import { BRAND as RJK, footers, label, letterhead, pdfText } from './pdfBrand.js';
 import { DEFAULT_USD_KES_RATE, formatMoney } from './currency.js';
+import { formatLongDateOnly } from './dateOnly.js';
 
 const BRAND = {
   navy: '#1a4a6e',
@@ -58,6 +59,9 @@ function prettyCompany(name) {
 
 function longDate(v) {
   if (!v) return '—';
+  // Prefer Nairobi calendar day so lease/invoice dates do not shift across timezones.
+  const asLease = formatLongDateOnly(v);
+  if (asLease && asLease !== '—') return asLease;
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
