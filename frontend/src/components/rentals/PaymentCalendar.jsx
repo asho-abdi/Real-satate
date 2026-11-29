@@ -25,40 +25,48 @@ import Button from '../ui/Button.jsx';
 import PaymentMethodFields from '../payments/PaymentMethodFields.jsx';
 import FinanceDocActions from '../finance/FinanceDocActions.jsx';
 import { formatCurrency, formatDate, cn } from '../../utils/format.js';
+import {
+  dayOfMonthOnly,
+  formatDateOnly,
+  monthKeyOnly,
+  parseDateOnly,
+} from '../../utils/dateOnly.js';
 import { rentalApi } from '../../services/rentalApi.js';
 import toast from 'react-hot-toast';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 function monthKey(date) {
-  const d = new Date(date);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return monthKeyOnly(date) || (() => {
+    const d = new Date(date);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  })();
 }
 
 function addMonths(date, n) {
-  const d = new Date(date);
-  d.setMonth(d.getMonth() + n);
-  return d;
+  const d = parseDateOnly(date) || new Date(date);
+  const ymd = formatDateOnly(d);
+  const [y, m, day] = ymd.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1 + Number(n), day || 1, 12, 0, 0));
+  return next;
 }
 
 function monthLabel(key) {
   const [y, m] = key.split('-');
-  return new Date(Number(y), Number(m) - 1, 1).toLocaleString('en-US', {
+  return new Date(Date.UTC(Number(y), Number(m) - 1, 1)).toLocaleString('en-US', {
     month: 'short',
     year: 'numeric',
+    timeZone: 'UTC',
   });
 }
 
 /** Due date = leaseStart day-of-month within the given YYYY-MM month */
-function dueDate(leaseStartIso, monthKey) {
-  const start = new Date(leaseStartIso);
-  const [y, m] = monthKey.split('-');
-  const day = start.getDate();
-  const candidate = new Date(Number(y), Number(m) - 1, day);
-  // clamp to last day of month
-  const lastDay = new Date(Number(y), Number(m), 0).getDate();
-  candidate.setDate(Math.min(day, lastDay));
-  return candidate;
+function dueDate(leaseStartIso, monthKeyStr) {
+  const [y, m] = String(monthKeyStr).split('-').map(Number);
+  const day = dayOfMonthOnly(leaseStartIso);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const clamped = Math.min(day, lastDay);
+  return new Date(Date.UTC(y, m - 1, clamped, 12, 0, 0));
 }
 
 /**
@@ -278,24 +286,27 @@ export default function PaymentCalendar({
       });
     }
 
-    const startDate = leaseStart ? new Date(leaseStart) : (() => {
-      const d = new Date();
-      d.setMonth(d.getMonth() - 11);
-      return d;
-    })();
+    const startDate = leaseStart
+      ? parseDateOnly(leaseStart) || new Date(leaseStart)
+      : (() => {
+          const d = new Date();
+          d.setUTCMonth(d.getUTCMonth() - 11);
+          return d;
+        })();
     // 12-month leases store end as the anniversary date (start + 1 year).
     // Treat that end as exclusive so Jan 1 → Jan 1 next year bills 12 months, not 13.
-    const endDate = leaseEnd ? new Date(leaseEnd) : addMonths(startDate, 12);
-    const endExclusive = new Date(endDate);
-    endExclusive.setHours(0, 0, 0, 0);
+    const endDate = leaseEnd
+      ? parseDateOnly(leaseEnd) || new Date(leaseEnd)
+      : addMonths(startDate, 12);
+    const endExclusive = parseDateOnly(formatDateOnly(endDate)) || new Date(endDate);
 
     const rows = [];
-    let cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
+    let cursorKey = monthKey(startDate);
     let idx = 1;
 
     while (idx <= 240) {
-      const key = monthKey(cursor);
-      const due = dueDate(startDate.toISOString(), key);
+      const key = cursorKey;
+      const due = dueDate(formatDateOnly(startDate) || leaseStart, key);
       if (due >= endExclusive) break;
 
       const record = payments.find((p) => {
@@ -325,7 +336,9 @@ export default function PaymentCalendar({
         isRentFree: status === 'RENT_FREE',
         record: record || null,
       });
-      cursor = addMonths(cursor, 1);
+      const [cy, cm] = cursorKey.split('-').map(Number);
+      const next = new Date(Date.UTC(cy, cm, 1)); // first of next month
+      cursorKey = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
     }
     return rows;
   }, [apiSchedule, payments, tenantId, businessId, amountDue, leaseStart, leaseEnd]);

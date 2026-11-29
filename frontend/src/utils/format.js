@@ -1,3 +1,5 @@
+import { formatDateOnly, parseDateOnly } from './dateOnly.js';
+
 let appCurrency = 'KES';
 let appName = 'RJK REALTY';
 /** KES per 1 USD — used for live display conversion. */
@@ -87,6 +89,18 @@ export function formatUsdApprox(kes) {
 
 export function formatDate(value) {
   if (!value) return '—';
+  const ymd = formatDateOnly(value);
+  if (ymd) {
+    const d = parseDateOnly(ymd);
+    if (d) {
+      return new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(d);
+    }
+  }
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',

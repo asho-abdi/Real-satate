@@ -1,5 +1,7 @@
 /** Map API enums ↔ friendly UI labels for the simple rental app. */
 
+import { formatDateOnly } from './dateOnly.js';
+
 export const UNIT_TYPE_LABELS = {
   COMMERCIAL_SHOP: 'Commercial Space',
   COMMERCIAL_OFFICE: 'Commercial Office',
@@ -132,7 +134,8 @@ export function labelUsage(v) {
 
 export function isoDate(value) {
   if (!value) return '';
-  return String(value).slice(0, 10);
+  // Prefer Nairobi calendar day so lease dates do not shift vs backend.
+  return formatDateOnly(value) || String(value).slice(0, 10);
 }
 
 /** Default usage when unit type changes — admin can override in the form. */
