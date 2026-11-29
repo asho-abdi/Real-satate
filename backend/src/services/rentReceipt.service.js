@@ -54,7 +54,8 @@ export function canSafelyRemoveObsoletePayment(row, allowedMonths) {
 
 /**
  * Remove obsolete unpaid rent months after leaseStart/end changes.
- * Skips any row with payments, allocations, or linked finance documents.
+ * Also voids unpaid MONTHLY_INVOICE docs for those months (amountPaid = 0).
+ * Never removes paid rent rows, receipts, or documents with money collected.
  */
 export async function pruneObsoleteUnpaidPayments(tx, { existingPayments, allowedMonths }) {
   const removed = [];
@@ -66,13 +67,34 @@ export async function pruneObsoleteUnpaidPayments(tx, { existingPayments, allowe
     });
     if (allocCount > 0) continue;
 
-    const docCount = await tx.financeDocument.count({
+    // Block if any receipt / paid document is linked.
+    const protectedDocs = await tx.financeDocument.count({
       where: {
         sourceId: row.id,
-        sourceType: { in: ['MONTHLY_PAYMENT', 'MONTHLY_INVOICE'] },
+        OR: [
+          { type: 'RECEIPT' },
+          { amountPaid: { gt: 0 } },
+          { sourceType: 'MONTHLY_PAYMENT' },
+        ],
       },
     });
-    if (docCount > 0) continue;
+    if (protectedDocs > 0) continue;
+
+    // Void unpaid invoice PDFs printed for the obsolete month only.
+    await tx.financeDocument.deleteMany({
+      where: {
+        sourceId: row.id,
+        sourceType: 'MONTHLY_INVOICE',
+        type: 'INVOICE',
+        amountPaid: 0,
+      },
+    });
+
+    // Re-check: any remaining linked docs → keep the payment row.
+    const remainingDocs = await tx.financeDocument.count({
+      where: { sourceId: row.id },
+    });
+    if (remainingDocs > 0) continue;
 
     await tx.monthlyPayment.delete({ where: { id: row.id } });
     removed.push({ id: row.id, month: row.month });

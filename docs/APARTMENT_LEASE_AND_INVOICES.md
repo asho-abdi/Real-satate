@@ -171,8 +171,26 @@ ORDER BY p.month;
 
 ---
 
-## 9. Conclusion
+## 9. Known issue: lease start edited after schedule created
+
+If staff create a lease with start **1 Jun**, the system creates a June rent row. If they later edit commencement to **1 Jul**, older code left the unpaid June row in place. The statement then showed **Lease commencement 1 Jul** while still listing **Jun** rent.
+
+**Fix (current code):**
+
+- Lease create/update stores commencement with **date-only** parsing (`YYYY-MM-DD` → noon UTC).
+- `materializeLeaseSchedule` → `pruneObsoleteUnpaidPayments` removes unpaid months outside the current lease window after a terms change.
+- Unpaid obsolete `MONTHLY_INVOICE` docs for those months are voided with the charge; **receipts / paid docs / paid rent rows are never removed**.
+- Opening a statement rematerializes the schedule, so orphan unpaid months are cleaned safely.
+- Frontend `formatDate` / `isoDate` use the Nairobi calendar day so the displayed commencement matches the entered date.
+
+**Production cleanup (SAHAWAT TRAVEL AGENCY / Office27A):** obsolete unpaid `2026-06` rent (`KES 40,000`) and unpaid invoice `INV-2026-00018` removed after verifying `amountPaid = 0`, no allocations, and lease start `2026-07-01`. Remaining Jul–Nov paid periods kept; outstanding `0.00`.
+
+Example requiring manual review only when money was collected on a pre-start month (paid rows are kept on purpose).
+
+---
+
+## 10. Conclusion
 
 - Lease entry and invoice **billing periods are designed to stay in sync** via `leaseStart` → `MonthlyPayment.month` → document `billingPeriod`.
 - Seeing a different **invoice date** than **lease start** is normal.
-- If the **wrong month** appears on the invoice period, check whether the user typed the wrong `leaseStart` (or a timezone display issue on the client), before assuming the engine drifted.
+- If the **wrong month** appears on the invoice period after a commencement correction, rematerialize (edit/save terms or open statement) so unpaid orphans before the new start are pruned.
