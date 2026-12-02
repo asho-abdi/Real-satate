@@ -10,7 +10,9 @@ import { exportExcel, exportPdf } from '../../utils/export.js';
 import { formatMoney } from '../../utils/currency.js';
 import {
   assertBuildingAccess,
+  paymentBuildingFilter,
   resourceBuildingFilter,
+  unitBuildingFilter,
 } from '../../services/access.service.js';
 
 const router = Router();
@@ -728,11 +730,11 @@ router.get(
 
     const [outstandingAll, outstandingCharges, outstandingSales] = await Promise.all([
       prisma.monthlyPayment.findMany({
-        where: { status: { in: ['UNPAID', 'PARTIAL'] } },
+        where: { status: { in: ['UNPAID', 'PARTIAL'] }, ...paymentScope },
         select: { amountDue: true, amountPaid: true },
       }),
       prisma.leaseCharge.findMany({
-        where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] } },
+        where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] }, ...nestedScope },
         select: { amountDue: true, amountPaid: true },
       }),
       prisma.shopSale.findMany({
@@ -740,6 +742,7 @@ router.get(
           deletedAt: null,
           ownershipStatus: 'ACTIVE_OWNER',
           paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
+          ...nestedScope,
         },
         select: { salePrice: true, amountPaid: true },
       }),
@@ -1078,7 +1081,9 @@ router.get(
 router.get(
   '/outstanding',
   authorize('reports:read'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const paymentScope = paymentBuildingFilter(req.user.buildingIds);
+    const unitScope = unitBuildingFilter(req.user.buildingIds);
     const unitSelect = {
       id: true,
       roomNumber: true,
@@ -1091,7 +1096,7 @@ router.get(
 
     const [rentRows, chargeRows, sales, bookings] = await Promise.all([
       prisma.monthlyPayment.findMany({
-        where: { status: { in: ['UNPAID', 'PARTIAL'] } },
+        where: { status: { in: ['UNPAID', 'PARTIAL'] }, ...paymentScope },
         include: {
           tenant: {
             select: {
@@ -1116,6 +1121,7 @@ router.get(
         where: {
           deletedAt: null,
           status: { in: ['UNPAID', 'PARTIAL'] },
+          ...unitScope,
         },
         include: {
           unit: { select: unitSelect },
@@ -1129,6 +1135,7 @@ router.get(
           deletedAt: null,
           ownershipStatus: 'ACTIVE_OWNER',
           paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
+          ...unitScope,
         },
         include: {
           unit: { select: unitSelect },
@@ -1140,6 +1147,7 @@ router.get(
           deletedAt: null,
           status: { not: 'CANCELLED' },
           paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
+          ...unitScope,
         },
         include: {
           unit: { select: unitSelect },
@@ -1283,9 +1291,10 @@ router.get(
 router.get(
   '/guests',
   authorize('reports:read'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const unitScope = unitBuildingFilter(req.user.buildingIds);
     const bookings = await prisma.booking.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...unitScope },
       include: {
         unit: {
           include: {
@@ -1314,10 +1323,11 @@ router.get(
 router.get(
   '/tenants',
   authorize('reports:read'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const unitScope = unitBuildingFilter(req.user.buildingIds);
     const [tenants, businesses] = await Promise.all([
       prisma.tenant.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, ...unitScope },
         include: {
           unit: {
             include: {
@@ -1329,7 +1339,7 @@ router.get(
         orderBy: { fullName: 'asc' },
       }),
       prisma.business.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, ...unitScope },
         include: {
           unit: {
             select: {
