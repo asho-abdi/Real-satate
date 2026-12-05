@@ -368,10 +368,10 @@ export default function Bookings() {
       return;
     }
     if (extendModal.status === 'CheckedIn') {
-      const currentOut = new Date(`${extendModal.checkOut}T00:00:00`);
+      const checkInDay = new Date(`${extendModal.checkIn}T00:00:00`);
       const nextOut = new Date(`${extendForm.checkOut}T00:00:00`);
-      if (nextOut < currentOut) {
-        toast.error('New checkout must be on or after the current checkout date');
+      if (nextOut <= checkInDay) {
+        toast.error('Checkout must be after check-in');
         return;
       }
     }
@@ -382,12 +382,15 @@ export default function Bookings() {
           ? { checkOut: extendForm.checkOut }
           : { checkIn: extendForm.checkIn, checkOut: extendForm.checkOut };
       await rentalApi.updateBooking(extendModal.id, payload);
-      toast.success('Stay extended');
+      const shortened =
+        extendModal.status === 'CheckedIn' &&
+        new Date(`${extendForm.checkOut}T00:00:00`) < new Date(`${extendModal.checkOut}T00:00:00`);
+      toast.success(shortened ? 'Stay shortened and price updated' : 'Stay dates updated');
       setExtendModal(null);
       setDetailModal(null);
       await load();
     } catch (err) {
-      toast.error(err.message || 'Could not extend stay');
+      toast.error(err.message || 'Could not update stay');
     } finally {
       setSavingExtend(false);
     }
@@ -397,7 +400,9 @@ export default function Bookings() {
     if (!editBooking) return;
     setSavingEdit(true);
     try {
-      const canEditDates = editBooking.status === 'Confirmed' || editBooking.status === 'Reserved';
+      const canEditCheckIn = editBooking.status === 'Confirmed' || editBooking.status === 'Reserved';
+      const canEditStay =
+        canEditCheckIn || editBooking.status === 'CheckedIn';
       const identity = await resolveIdentityAttachment(editIdentityFile, {
         clear: clearIdentity,
         identityDocument: editForm.identityDocument,
@@ -411,9 +416,9 @@ export default function Bookings() {
         gender: editForm.gender,
         emergencyContact: editForm.emergencyContact,
         ...identity,
-        ...(canEditDates
+        ...(canEditStay
           ? {
-              checkIn: editForm.checkIn,
+              ...(canEditCheckIn ? { checkIn: editForm.checkIn } : {}),
               checkOut: editForm.checkOut,
               discount: Number(editForm.discount) || 0,
             }
@@ -834,7 +839,7 @@ export default function Bookings() {
                 detailModal.status === 'CheckedIn') && (
                 <>
                   <Button variant="secondary" onClick={() => openExtendStay(detailModal)}>
-                    Extend Stay
+                    Change Stay
                   </Button>
                   <Button variant="secondary" onClick={() => openEditBooking(detailModal)}>
                     Edit
@@ -1140,16 +1145,23 @@ export default function Bookings() {
               label="Check-out"
               type="date"
               value={editForm.checkOut}
-              disabled={editBooking.status === 'CheckedIn'}
+              min={editForm.checkIn || undefined}
+              disabled={!(editBooking.status === 'Confirmed' || editBooking.status === 'Reserved' || editBooking.status === 'CheckedIn')}
               onChange={(e) => setEditForm({ ...editForm, checkOut: e.target.value })}
             />
             <Input
               label="Discount"
               type="number"
               value={editForm.discount}
-              disabled={editBooking.status === 'CheckedIn'}
+              disabled={!(editBooking.status === 'Confirmed' || editBooking.status === 'Reserved' || editBooking.status === 'CheckedIn')}
               onChange={(e) => setEditForm({ ...editForm, discount: e.target.value })}
             />
+            {editBooking.status === 'CheckedIn' ? (
+              <p className="sm:col-span-2 text-xs text-[var(--text-muted)]">
+                Shortening checkout or changing discount recalculates the stay total. Amount already
+                paid is kept; any excess becomes credit on the booking.
+              </p>
+            ) : null}
           </div>
         ) : null}
       </Modal>
@@ -1157,14 +1169,14 @@ export default function Bookings() {
       <Modal
         open={Boolean(extendModal)}
         onClose={() => !savingExtend && setExtendModal(null)}
-        title={extendModal ? `Extend Stay · ${extendModal.code}` : 'Extend Stay'}
+        title={extendModal ? `Change stay · ${extendModal.code}` : 'Change stay'}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setExtendModal(null)} disabled={savingExtend}>
               Cancel
             </Button>
             <Button onClick={saveExtendStay} disabled={savingExtend}>
-              {savingExtend ? 'Saving…' : 'Save Extension'}
+              {savingExtend ? 'Saving…' : 'Save dates'}
             </Button>
           </div>
         }
@@ -1190,10 +1202,10 @@ export default function Bookings() {
                 onChange={(e) => setExtendForm({ ...extendForm, checkIn: e.target.value })}
               />
               <Input
-                label="New checkout date"
+                label="Checkout date"
                 type="date"
                 value={extendForm.checkOut}
-                min={extendModal.status === 'CheckedIn' ? extendModal.checkOut : extendForm.checkIn}
+                min={extendModal.status === 'CheckedIn' ? extendModal.checkIn : extendForm.checkIn}
                 onChange={(e) => setExtendForm({ ...extendForm, checkOut: e.target.value })}
               />
             </div>

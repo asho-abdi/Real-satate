@@ -627,8 +627,9 @@ router.patch(
 
     let nextCheckIn = booking.checkIn;
     let nextCheckOut = booking.checkOut;
-    let nextDiscount = Number(booking.discount);
+    let nextDiscount = Number(booking.discountValue ?? booking.discount);
     let datesChanged = false;
+    let pricingChanged = false;
 
     if (isConfirmed) {
       if (checkIn !== undefined) {
@@ -639,21 +640,36 @@ router.patch(
         nextCheckOut = checkOut;
         datesChanged = true;
       }
-      if (discount !== undefined) nextDiscount = Number(discount);
-    } else if (isCheckedIn && checkOut !== undefined) {
-      const proposed = startOfDay(checkOut);
-      const currentOut = startOfDay(booking.checkOut);
-      if (proposed < currentOut) {
-        throw new AppError(
-          'Cannot shorten a checked-in stay. Choose a checkout date on or after the current checkout.',
-          400,
-        );
+      if (discount !== undefined) {
+        nextDiscount = Number(discount);
+        pricingChanged = true;
       }
-      nextCheckOut = checkOut;
-      datesChanged = true;
+    } else if (isCheckedIn) {
+      // Guests may leave early or stay longer; check-in date stays fixed.
+      if (checkIn !== undefined) {
+        const proposedIn = startOfDay(checkIn);
+        const currentIn = startOfDay(booking.checkIn);
+        if (proposedIn.getTime() !== currentIn.getTime()) {
+          throw new AppError('Cannot change check-in after the guest has checked in', 400);
+        }
+      }
+      if (checkOut !== undefined) {
+        const proposed = startOfDay(checkOut);
+        const inDay = startOfDay(booking.checkIn);
+        if (proposed <= inDay) {
+          throw new AppError('Checkout must be after check-in', 400);
+        }
+        nextCheckOut = checkOut;
+        datesChanged = true;
+      }
+      if (discount !== undefined) {
+        nextDiscount = Number(discount);
+        pricingChanged = true;
+      }
     }
 
-    const totals = datesChanged
+    const shouldRecalc = datesChanged || pricingChanged;
+    const totals = shouldRecalc
       ? periodBookingTotal({
           monthlyRent: booking.monthlyRent,
           dailyRate: booking.periodRate || booking.dailyRent,
@@ -662,8 +678,7 @@ router.patch(
           checkIn: nextCheckIn,
           checkOut: nextCheckOut,
           discountType: booking.discountType || 'FIXED',
-          discountValue:
-            isConfirmed && discount !== undefined ? nextDiscount : booking.discountValue ?? nextDiscount,
+          discountValue: nextDiscount,
           servicesAmount: booking.servicesAmount,
           taxesAmount: booking.taxesAmount,
         })
@@ -686,9 +701,9 @@ router.patch(
       }
     }
 
-    const total = datesChanged ? totals.totalAmount : Number(booking.totalAmount);
+    const total = shouldRecalc ? totals.totalAmount : Number(booking.totalAmount);
     const paid = Number(booking.amountPaid);
-    const paymentStatus = datesChanged ? derivePaymentStatus(paid, total) : booking.paymentStatus;
+    const paymentStatus = shouldRecalc ? derivePaymentStatus(paid, total) : booking.paymentStatus;
 
     const updated = await prisma.booking.update({
       where: { id: booking.id },
@@ -709,12 +724,10 @@ router.patch(
         }),
         ...(datesChanged && isConfirmed && checkIn !== undefined && { checkIn: new Date(checkIn) }),
         ...(datesChanged && checkOut !== undefined && { checkOut: new Date(checkOut) }),
-        ...(datesChanged && isConfirmed && discount !== undefined && {
+        ...(shouldRecalc && {
           discount: totals.discount,
           discountValue: totals.discountValue,
           discountType: totals.discountType,
-        }),
-        ...(datesChanged && {
           nights: totals.nights,
           periodQuantity: totals.periodQuantity,
           periodRate: totals.periodRate,

@@ -47,6 +47,66 @@ function commercialRentDescription(unit, month) {
   return `Commercial rent (${label}) (${month})`;
 }
 
+function pushRentPaymentCredits(lines, payment, dueDate, label, eventsByPaymentId) {
+  const rentFree = Boolean(payment.isRentFree) || payment.status === 'RENT_FREE';
+  if (rentFree || !(asNumber(payment.amountPaid) > 0)) return;
+
+  const events = eventsByPaymentId.get(payment.id) || [];
+  if (events.length) {
+    for (const event of events) {
+      const amount = asNumber(event.amount);
+      if (!(amount > 0)) continue;
+      push(lines, {
+        date: event.paymentDate || payment.paymentDate || dueDate,
+        description: payment.isAdvance
+          ? `Advance rent allocated (${label})`
+          : events.length > 1 || payment.status === 'PARTIAL'
+            ? `Partial payment received (${label})`
+            : `Payment received (${label})`,
+        type: payment.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
+        debit: 0,
+        credit: amount,
+        method: event.method || payment.method,
+        reference: event.reference || event.receiptNumber || payment.reference || payment.receiptNumber,
+        sourceType: 'MONTHLY_PAYMENT_EVENT',
+        sourceId: event.id,
+      });
+    }
+    return;
+  }
+
+  push(lines, {
+    date: payment.paymentDate || dueDate,
+    description: payment.isAdvance
+      ? `Advance rent allocated (${label})`
+      : payment.status === 'PARTIAL'
+        ? `Partial payment received (${label})`
+        : `Payment received (${label})`,
+    type: payment.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
+    debit: 0,
+    credit: asNumber(payment.amountPaid),
+    method: payment.method,
+    reference: payment.reference || payment.receiptNumber,
+    sourceType: 'MONTHLY_PAYMENT',
+    sourceId: payment.id,
+  });
+}
+
+async function loadPaymentEvents({ tenantId, businessId }) {
+  const where = tenantId ? { tenantId } : { businessId };
+  const events = await prisma.monthlyPaymentEvent.findMany({
+    where,
+    orderBy: [{ paymentDate: 'asc' }, { createdAt: 'asc' }],
+  });
+  const byPaymentId = new Map();
+  for (const event of events) {
+    const list = byPaymentId.get(event.monthlyPaymentId) || [];
+    list.push(event);
+    byPaymentId.set(event.monthlyPaymentId, list);
+  }
+  return byPaymentId;
+}
+
 function formatUnit(unit) {
   if (!unit) return null;
   const commercialType = commercialTypeFromUsage(unit.usage, unit.commercialType);
@@ -197,6 +257,7 @@ export async function buildStatement(party, filters = {}) {
       where: { tenantId: tenant.id },
       orderBy: { month: 'asc' },
     });
+    const eventsByPaymentId = await loadPaymentEvents({ tenantId: tenant.id });
     const dueDay = resolveDueDay(tenant.leaseStart, tenant.rentDueDay);
     for (const p of payments) {
       const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
@@ -216,21 +277,7 @@ export async function buildStatement(party, filters = {}) {
         sourceId: p.id,
         status: rentFree ? 'RENT_FREE' : p.status,
       });
-      if (!rentFree && asNumber(p.amountPaid) > 0) {
-        push(lines, {
-          date: p.paymentDate || dueDate,
-          description: p.isAdvance
-            ? `Advance rent allocated (${label})`
-            : `Payment received (${label})`,
-          type: p.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
-          debit: 0,
-          credit: asNumber(p.amountPaid),
-          method: p.method,
-          reference: p.reference || p.receiptNumber,
-          sourceType: 'MONTHLY_PAYMENT',
-          sourceId: p.id,
-        });
-      }
+      pushRentPaymentCredits(lines, p, dueDate, label, eventsByPaymentId);
     }
 
     const charges = await prisma.leaseCharge.findMany({
@@ -339,6 +386,7 @@ export async function buildStatement(party, filters = {}) {
       where: { businessId: business.id },
       orderBy: { month: 'asc' },
     });
+    const eventsByPaymentId = await loadPaymentEvents({ businessId: business.id });
     const dueDay = resolveDueDay(business.leaseStart, business.rentDueDay);
     for (const p of payments) {
       const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
@@ -358,21 +406,7 @@ export async function buildStatement(party, filters = {}) {
         sourceId: p.id,
         status: rentFree ? 'RENT_FREE' : p.status,
       });
-      if (!rentFree && asNumber(p.amountPaid) > 0) {
-        push(lines, {
-          date: p.paymentDate || dueDate,
-          description: p.isAdvance
-            ? `Advance rent allocated (${label})`
-            : `Payment received (${label})`,
-          type: p.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
-          debit: 0,
-          credit: asNumber(p.amountPaid),
-          method: p.method,
-          reference: p.reference || p.receiptNumber,
-          sourceType: 'MONTHLY_PAYMENT',
-          sourceId: p.id,
-        });
-      }
+      pushRentPaymentCredits(lines, p, dueDate, label, eventsByPaymentId);
     }
 
     const charges = await prisma.leaseCharge.findMany({

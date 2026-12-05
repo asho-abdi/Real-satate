@@ -85,7 +85,37 @@ const partyInclude = {
   },
 };
 
-async function syncMonthlyPaymentReceipt(tx, payment, createdById) {
+async function recordMonthlyPaymentEvent(tx, payment, opts = {}) {
+  const amount = Math.round((Number(opts.amount) || 0) * 100) / 100;
+  if (!(amount > 0)) return null;
+
+  const paymentDate = opts.paymentDate
+    ? new Date(opts.paymentDate)
+    : payment.paymentDate
+      ? new Date(payment.paymentDate)
+      : new Date();
+
+  return tx.monthlyPaymentEvent.create({
+    data: {
+      monthlyPaymentId: payment.id,
+      tenantId: payment.tenantId || null,
+      businessId: payment.businessId || null,
+      month: payment.month,
+      amount,
+      paymentDate,
+      method: opts.method || payment.method || null,
+      reference: opts.reference ?? payment.reference ?? null,
+      receivedByName: opts.receivedByName ?? payment.receivedByName ?? null,
+      agentName: opts.agentName ?? payment.agentName ?? null,
+      officeMpesaNumber: opts.officeMpesaNumber ?? payment.officeMpesaNumber ?? null,
+      receiptNumber: opts.receiptNumber ?? payment.receiptNumber ?? null,
+      notes: opts.notes ?? payment.notes ?? null,
+      recordedById: opts.recordedById || null,
+    },
+  });
+}
+
+async function syncMonthlyPaymentReceipt(tx, payment, createdById, event = null) {
   const paid = Number(payment.amountPaid);
   if (paid <= 0) return payment;
 
@@ -95,29 +125,35 @@ async function syncMonthlyPaymentReceipt(tx, payment, createdById) {
   const customerName = tenant?.fullName || business?.businessName || 'Customer';
   const customerPhone = tenant?.phone || business?.phone || null;
   const due = Number(payment.amountDue);
+  const installment = event ? Number(event.amount) : paid;
 
   const doc = await ensurePaymentReceipt(tx, {
-    sourceType: 'MONTHLY_PAYMENT',
-    sourceId: payment.id,
+    sourceType: event ? 'MONTHLY_PAYMENT_EVENT' : 'MONTHLY_PAYMENT',
+    sourceId: event ? event.id : payment.id,
     tenantId: payment.tenantId,
     businessId: payment.businessId,
     unitId: unit?.id || null,
     customerName,
     customerPhone,
-    amount: paid,
-    amountPaid: paid,
+    amount: installment,
+    amountPaid: installment,
     remainingBalance: Math.max(0, Math.round((due - paid) * 100) / 100),
     currentCharges: Number(payment.rentDue ?? due),
     previousBalance: 0,
-    method: payment.method,
-    reference: payment.reference,
-    paymentDate: payment.paymentDate,
+    method: event?.method || payment.method,
+    reference: event?.reference || payment.reference,
+    paymentDate: event?.paymentDate || payment.paymentDate,
     billingPeriod: payment.month,
-    description: `Payment received (${payment.month})`,
+    description: event
+      ? `Partial payment received (${payment.month})`
+      : `Payment received (${payment.month})`,
     createdById,
     meta: {
       buildingName: unit?.building?.name || null,
       floorName: unit?.floor?.name || null,
+      monthlyPaymentId: payment.id,
+      eventId: event?.id || null,
+      monthPaidTotal: paid,
       unitNumber: unit?.roomNumber || null,
       receivedBy: payment.receivedByName || null,
     },
@@ -270,7 +306,18 @@ router.post(
         include: { ...paymentInclude, ...partyInclude },
       });
       if (paid > 0) {
-        return syncMonthlyPaymentReceipt(tx, created, req.user.id);
+        const event = await recordMonthlyPaymentEvent(tx, created, {
+          amount: paid,
+          paymentDate: created.paymentDate,
+          method: created.method,
+          reference: created.reference,
+          receivedByName: created.receivedByName,
+          agentName: created.agentName,
+          officeMpesaNumber: created.officeMpesaNumber,
+          notes: created.notes,
+          recordedById: req.user.id,
+        });
+        return syncMonthlyPaymentReceipt(tx, created, req.user.id, event);
       }
       return created;
     });
@@ -413,6 +460,9 @@ router.patch(
         ? pickPaymentDetails(req.body || {}, method)
         : null;
 
+    const prevPaid = Math.round(Number(existing.amountPaid || 0) * 100) / 100;
+    const paidDelta = Math.round((nextPaid - prevPaid) * 100) / 100;
+
     const payment = await prisma.$transaction(async (tx) => {
       const updated = await tx.monthlyPayment.update({
         where: { id: existing.id },
@@ -442,8 +492,22 @@ router.patch(
         },
         include: { ...paymentInclude, ...partyInclude },
       });
+      let event = null;
+      if (paidDelta > 0) {
+        event = await recordMonthlyPaymentEvent(tx, updated, {
+          amount: paidDelta,
+          paymentDate: updated.paymentDate || new Date(),
+          method: updated.method,
+          reference: updated.reference,
+          receivedByName: updated.receivedByName,
+          agentName: updated.agentName,
+          officeMpesaNumber: updated.officeMpesaNumber,
+          notes: updated.notes,
+          recordedById: req.user.id,
+        });
+      }
       if (nextPaid > 0) {
-        return syncMonthlyPaymentReceipt(tx, updated, req.user.id);
+        return syncMonthlyPaymentReceipt(tx, updated, req.user.id, event);
       }
       return updated;
     });
