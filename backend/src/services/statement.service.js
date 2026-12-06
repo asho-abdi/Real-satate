@@ -47,48 +47,93 @@ function commercialRentDescription(unit, month) {
   return `Commercial rent (${label}) (${month})`;
 }
 
+function moneyLabel(amount) {
+  return Number(amount || 0).toLocaleString('en-KE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 function pushRentPaymentCredits(lines, payment, dueDate, label, eventsByPaymentId) {
   const rentFree = Boolean(payment.isRentFree) || payment.status === 'RENT_FREE';
   if (rentFree || !(asNumber(payment.amountPaid) > 0)) return;
 
+  const due = asNumber(payment.amountDue);
+  const paidTotal = asNumber(payment.amountPaid);
+  const remaining = Math.max(0, Number((due - paidTotal).toFixed(2)));
+  const monthIsPartial = payment.status === 'PARTIAL' || remaining > 0.009;
   const events = eventsByPaymentId.get(payment.id) || [];
+
+  const pushCredit = ({ date, amount, method, reference, sourceType, sourceId, installment }) => {
+    const credit = asNumber(amount);
+    if (!(credit > 0)) return;
+    const isPartialLine = monthIsPartial || installment || credit + 0.009 < due;
+    let description;
+    if (payment.isAdvance) {
+      description = `Advance rent allocated (${label})`;
+    } else if (isPartialLine) {
+      description = remaining > 0.009
+        ? `Partial payment received (${label}) · ${moneyLabel(credit)} of ${moneyLabel(due)} · ${moneyLabel(remaining)} remaining`
+        : `Partial payment received (${label}) · ${moneyLabel(credit)}`;
+    } else {
+      description = `Payment received (${label})`;
+    }
+    push(lines, {
+      date: date || payment.paymentDate || dueDate,
+      description,
+      type: payment.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
+      debit: 0,
+      credit,
+      method: method || payment.method || null,
+      reference: reference || payment.reference || payment.receiptNumber || null,
+      sourceType,
+      sourceId,
+      status: monthIsPartial ? 'PARTIAL' : payment.status,
+      isPartial: isPartialLine,
+      amountDue: due,
+      remaining,
+    });
+  };
+
   if (events.length) {
+    const eventTotal = Number(
+      events.reduce((sum, event) => sum + asNumber(event.amount), 0).toFixed(2),
+    );
     for (const event of events) {
-      const amount = asNumber(event.amount);
-      if (!(amount > 0)) continue;
-      push(lines, {
-        date: event.paymentDate || payment.paymentDate || dueDate,
-        description: payment.isAdvance
-          ? `Advance rent allocated (${label})`
-          : events.length > 1 || payment.status === 'PARTIAL'
-            ? `Partial payment received (${label})`
-            : `Payment received (${label})`,
-        type: payment.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
-        debit: 0,
-        credit: amount,
-        method: event.method || payment.method,
-        reference: event.reference || event.receiptNumber || payment.reference || payment.receiptNumber,
+      pushCredit({
+        date: event.paymentDate,
+        amount: event.amount,
+        method: event.method,
+        reference: event.reference || event.receiptNumber,
         sourceType: 'MONTHLY_PAYMENT_EVENT',
         sourceId: event.id,
+        installment: events.length > 1 || monthIsPartial,
+      });
+    }
+    // Keep statement totals correct if event history is incomplete.
+    const gap = Number((paidTotal - eventTotal).toFixed(2));
+    if (gap > 0.009) {
+      pushCredit({
+        date: payment.paymentDate || dueDate,
+        amount: gap,
+        method: payment.method,
+        reference: payment.reference || payment.receiptNumber,
+        sourceType: 'MONTHLY_PAYMENT',
+        sourceId: payment.id,
+        installment: true,
       });
     }
     return;
   }
 
-  push(lines, {
+  pushCredit({
     date: payment.paymentDate || dueDate,
-    description: payment.isAdvance
-      ? `Advance rent allocated (${label})`
-      : payment.status === 'PARTIAL'
-        ? `Partial payment received (${label})`
-        : `Payment received (${label})`,
-    type: payment.isAdvance ? 'ADVANCE_PAYMENT' : 'PAYMENT',
-    debit: 0,
-    credit: asNumber(payment.amountPaid),
+    amount: paidTotal,
     method: payment.method,
     reference: payment.reference || payment.receiptNumber,
     sourceType: 'MONTHLY_PAYMENT',
     sourceId: payment.id,
+    installment: monthIsPartial,
   });
 }
 
@@ -206,6 +251,12 @@ function finalizeStatement(lines, filters) {
     periodLines.reduce((s, l) => s + (l.isLiability ? 0 : l.credit), 0).toFixed(2),
   );
   const creditBalance = Number(Math.max(0, -closingBalance).toFixed(2));
+  const partialPaymentTotal = Number(
+    periodLines
+      .filter((l) => l.isPartial && !l.isLiability)
+      .reduce((s, l) => s + (Number(l.credit) || 0), 0)
+      .toFixed(2),
+  );
 
   return {
     lines: display,
@@ -217,6 +268,7 @@ function finalizeStatement(lines, filters) {
       outstandingBalance: closingBalance,
       depositsHeld,
       creditBalance,
+      partialPaymentTotal,
     },
   };
 }
@@ -263,19 +315,27 @@ export async function buildStatement(party, filters = {}) {
       const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
       const label = monthLabel(p.month);
       const rentFree = Boolean(p.isRentFree) || p.status === 'RENT_FREE';
+      const dueAmt = rentFree ? 0 : asNumber(p.amountDue);
+      const paidAmt = asNumber(p.amountPaid);
+      const remAmt = Math.max(0, Number((dueAmt - paidAmt).toFixed(2)));
+      const partialRent = !rentFree && (p.status === 'PARTIAL' || (paidAmt > 0 && remAmt > 0.009));
       push(lines, {
         date: dueDate,
         description: rentFree
           ? `Rent-free concession (${label})`
-          : `Monthly rent (${label})`,
+          : partialRent
+            ? `Monthly rent (${label}) · partially paid · ${moneyLabel(remAmt)} remaining`
+            : `Monthly rent (${label})`,
         type: rentFree ? 'RENT_FREE' : 'RENT',
-        debit: rentFree ? 0 : asNumber(p.amountDue),
+        debit: dueAmt,
         credit: 0,
         method: null,
         reference: null,
         sourceType: 'MONTHLY_PAYMENT',
         sourceId: p.id,
         status: rentFree ? 'RENT_FREE' : p.status,
+        isPartial: partialRent,
+        remaining: remAmt,
       });
       pushRentPaymentCredits(lines, p, dueDate, label, eventsByPaymentId);
     }
@@ -392,19 +452,27 @@ export async function buildStatement(party, filters = {}) {
       const dueDate = formatDateOnly(dueDateForMonth(p.month, dueDay));
       const label = monthLabel(p.month);
       const rentFree = Boolean(p.isRentFree) || p.status === 'RENT_FREE';
+      const dueAmt = rentFree ? 0 : asNumber(p.amountDue);
+      const paidAmt = asNumber(p.amountPaid);
+      const remAmt = Math.max(0, Number((dueAmt - paidAmt).toFixed(2)));
+      const partialRent = !rentFree && (p.status === 'PARTIAL' || (paidAmt > 0 && remAmt > 0.009));
       push(lines, {
         date: dueDate,
         description: rentFree
           ? `Rent-free concession (${label})`
-          : commercialRentDescription(unit, label),
+          : partialRent
+            ? `${commercialRentDescription(unit, label)} · partially paid · ${moneyLabel(remAmt)} remaining`
+            : commercialRentDescription(unit, label),
         type: rentFree ? 'RENT_FREE' : 'RENT',
-        debit: rentFree ? 0 : asNumber(p.amountDue),
+        debit: dueAmt,
         credit: 0,
         method: null,
         reference: null,
         sourceType: 'MONTHLY_PAYMENT',
         sourceId: p.id,
         status: rentFree ? 'RENT_FREE' : p.status,
+        isPartial: partialRent,
+        remaining: remAmt,
       });
       pushRentPaymentCredits(lines, p, dueDate, label, eventsByPaymentId);
     }

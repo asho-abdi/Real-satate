@@ -200,6 +200,19 @@ export default function StatementModal({ open, onClose, party }) {
               <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.creditBalance || 0)}</p>
               <p className="text-[11px] text-[var(--text-muted)]">Overpayment available</p>
             </div>
+            {Number(summary.partialPaymentTotal) > 0 ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900/40 dark:bg-amber-950/20">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-200">
+                  Partial payments
+                </p>
+                <p className="mt-1 text-lg font-bold text-amber-900 dark:text-amber-100">
+                  {formatCurrency(summary.partialPaymentTotal || 0)}
+                </p>
+                <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                  Installments toward unpaid months
+                </p>
+              </div>
+            ) : null}
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Deposits held</p>
               <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.depositsHeld || 0)}</p>
@@ -231,6 +244,11 @@ export default function StatementModal({ open, onClose, party }) {
                       {line.isLiability ? (
                         <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                           Deposit
+                        </span>
+                      ) : null}
+                      {line.isPartial && !line.isLiability ? (
+                        <span className="ml-2 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                          Partial
                         </span>
                       ) : null}
                     </td>

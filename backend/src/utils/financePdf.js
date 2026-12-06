@@ -642,7 +642,10 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
     ['Charges', fmt(s.totalDebit)],
     ['Payments received', `- ${fmt(s.totalCredit)}`],
   ];
-  const boxH = 18 + rows.length * 22 + 48 + (Number(s.depositsHeld) > 0 || Number(s.creditBalance) > 0 ? 16 : 0);
+  const extraSummaryLines =
+    (Number(s.depositsHeld) > 0 || Number(s.creditBalance) > 0 ? 1 : 0) +
+    (Number(s.partialPaymentTotal) > 0 ? 1 : 0);
+  const boxH = 18 + rows.length * 22 + 48 + extraSummaryLines * 16;
   doc.roundedRect(boxX, y - 4, boxW, boxH, 6).lineWidth(0.7).strokeColor(RJK.line).stroke();
   let by = y + 8;
   label(doc, 'Account summary', boxX + 12, by);
@@ -666,6 +669,10 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
     by += 12;
   } else if (Number(s.depositsHeld) > 0) {
     doc.font('Helvetica').fontSize(7.5).fillColor(RJK.muted).text(`Deposit held: ${fmt(s.depositsHeld)}`, boxX + 12, by, { width: boxW - 24, align: 'right' });
+    by += 12;
+  }
+  if (Number(s.partialPaymentTotal) > 0) {
+    doc.font('Helvetica').fontSize(7.5).fillColor(RJK.navy).text(`Partials included: ${fmt(s.partialPaymentTotal)}`, boxX + 12, by, { width: boxW - 24, align: 'right' });
     by += 12;
   }
 
@@ -699,7 +706,10 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
   }
 
   lines.forEach((line, i) => {
-    const sub = [line.method, line.reference].filter(Boolean).join(' · ');
+    const tags = [];
+    if (line.isLiability) tags.push('Deposit');
+    if (line.isPartial && !line.isLiability) tags.push('Partial');
+    const sub = [tags.join(' · '), line.method, line.reference].filter(Boolean).join(' · ');
     doc.font('Helvetica').fontSize(8.8);
     const descH = doc.heightOfString(line.description || '—', { width: cols[1].w - 8 }) + (sub ? 11 : 0);
     const h = Math.max(22, descH + 10);
@@ -709,6 +719,7 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
       y = headerRow(y);
     }
     if (line.isOpening) doc.rect(margin, y, CW, h).fill(RJK.soft);
+    else if (line.isPartial && !line.isLiability) doc.rect(margin, y, CW, h).fill('#eef6ff');
     else if (i % 2 === 1) doc.rect(margin, y, CW, h).fill(RJK.zebra);
 
     let x = margin;
@@ -719,7 +730,13 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
       .fontSize(8.8)
       .fillColor(RJK.ink)
       .text(line.description || '—', x + 4, y + 6, { width: cols[1].w - 8 });
-    if (sub) doc.font('Helvetica').fontSize(7.5).fillColor(RJK.muted).text(sub, x + 4, doc.y + 1, { width: cols[1].w - 8, lineBreak: false, ellipsis: true });
+    if (sub) {
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .fillColor(line.isPartial ? RJK.navy : RJK.muted)
+        .text(sub, x + 4, doc.y + 1, { width: cols[1].w - 8, lineBreak: false, ellipsis: true });
+    }
     x += cols[1].w;
     doc.font('Helvetica').fontSize(8.8).fillColor(RJK.ink).text(line.debit ? amount(line.debit) : '—', x + 4, y + 6, { width: cols[2].w - 8, align: 'right' });
     x += cols[2].w;
