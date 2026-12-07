@@ -2,9 +2,12 @@ import { AppError } from '../utils/AppError.js';
 import { pickPaymentDetails } from '../utils/paymentMethod.js';
 import { logActivity } from './activity.service.js';
 import {
+  addMonthsKey,
   buildLeaseSchedule,
   chargeableUnpaidMonths,
+  compareMonth,
   money,
+  monthKeyFromDate,
 } from './leaseSchedule.service.js';
 
 function partyWhere(lease) {
@@ -107,9 +110,11 @@ export async function pruneObsoleteUnpaidPayments(tx, { existingPayments, allowe
  * Also removes unpaid orphan months outside the current lease window
  * (e.g. after leaseStart was corrected forward). Paid rows are never deleted.
  */
-export async function materializeLeaseSchedule(tx, party) {
+export async function materializeLeaseSchedule(tx, party, opts = {}) {
   const lease = party.lease;
-  const schedule = buildLeaseSchedule(lease, lease.payments || []);
+  const schedule = buildLeaseSchedule(lease, lease.payments || [], {
+    throughMonth: opts.throughMonth,
+  });
   const whereParty = partyWhere(party);
   const existing = new Map((lease.payments || []).map((p) => [p.month, p]));
   const allowedMonths = new Set(schedule.periods.map((p) => p.month));
@@ -174,11 +179,19 @@ export async function recordAdvancePayment(tx, { party, body, user }) {
   const details = pickPaymentDetails(body || {}, body.method || 'CASH');
   const paymentDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
 
-  let working = await materializeLeaseSchedule(tx, party);
-  let schedule = buildLeaseSchedule(working.lease, working.lease.payments || []);
+  // Open future rental months so prepaid / installment advances can post even when
+  // the current month (and earlier) are already fully paid.
+  const throughMonth = addMonthsKey(monthKeyFromDate(new Date()), months + 2);
+  let working = await materializeLeaseSchedule(tx, party, { throughMonth });
+  let schedule = buildLeaseSchedule(working.lease, working.lease.payments || [], {
+    throughMonth,
+  });
   const targets = chargeableUnpaidMonths(schedule, months);
   if (targets.length === 0) {
-    throw new AppError('No unpaid rental periods available to allocate', 400);
+    throw new AppError(
+      'No unpaid rental periods available to allocate. Check the lease end date or open future months.',
+      400,
+    );
   }
 
   const expected = money(targets.reduce((s, p) => s + p.outstanding, 0));
@@ -259,7 +272,56 @@ export async function recordAdvancePayment(tx, { party, body, user }) {
         monthlyPaymentId: paymentRow.id,
       },
     });
+    if (apply > 0) {
+      await tx.monthlyPaymentEvent.create({
+        data: {
+          monthlyPaymentId: paymentRow.id,
+          tenantId: party.tenantId || null,
+          businessId: party.businessId || null,
+          month: period.month,
+          amount: apply,
+          paymentDate,
+          method: details.method,
+          reference: details.reference || null,
+          receivedByName: details.receivedByName || null,
+          agentName: details.agentName || null,
+          officeMpesaNumber: details.officeMpesaNumber || null,
+          notes: `Advance allocation from receipt ${receipt.id}`,
+          recordedById: user?.id || null,
+        },
+      });
+    }
     allocations.push({ ...alloc, amount: apply, month: period.month });
+  }
+
+  const unallocated = money(remaining);
+  if (unallocated > 0) {
+    await tx.rentReceipt.update({
+      where: { id: receipt.id },
+      data: {
+        notes: `${receipt.notes || `Advance rent · ${allocations.length} month(s)`} · unallocated credit ${unallocated}`,
+      },
+    });
+  }
+
+  // Drop empty runway months created only to find advance targets.
+  const keepThrough = allocations.reduce(
+    (maxMonth, a) => (compareMonth(a.month, maxMonth) > 0 ? a.month : maxMonth),
+    monthKeyFromDate(new Date()),
+  );
+  const partyFilter = party.tenantId
+    ? { tenantId: party.tenantId }
+    : { businessId: party.businessId };
+  const runwayRows = await tx.monthlyPayment.findMany({
+    where: { ...partyFilter, amountPaid: 0 },
+    select: { id: true, month: true },
+  });
+  for (const row of runwayRows) {
+    if (compareMonth(row.month, keepThrough) <= 0) continue;
+    const linked = await tx.rentAllocation.count({ where: { monthlyPaymentId: row.id } });
+    if (linked > 0) continue;
+    await tx.monthlyPaymentEvent.deleteMany({ where: { monthlyPaymentId: row.id } });
+    await tx.monthlyPayment.delete({ where: { id: row.id } });
   }
 
   await logActivity({
@@ -268,10 +330,13 @@ export async function recordAdvancePayment(tx, { party, body, user }) {
     entityId: party.tenantId || party.businessId,
     unitId: party.unitId,
     action: 'ADVANCE_RENT_RECORDED',
-    summary: `Advance rent ${amount} allocated to ${allocations.length} month(s)`,
+    summary: unallocated > 0
+      ? `Advance rent ${amount} allocated to ${allocations.length} month(s); ${unallocated} held as prepaid credit`
+      : `Advance rent ${amount} allocated to ${allocations.length} month(s)`,
     meta: {
       receiptId: receipt.id,
       amount,
+      unallocated,
       months: allocations.map((a) => a.month),
     },
     actorId: user?.id || null,

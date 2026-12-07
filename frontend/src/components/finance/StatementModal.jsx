@@ -251,6 +251,11 @@ export default function StatementModal({ open, onClose, party }) {
                           Partial
                         </span>
                       ) : null}
+                      {line.isPrepaidCredit ? (
+                        <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          Prepaid credit
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2">{line.debit ? formatCurrency(line.debit) : '—'}</td>
                     <td className="px-3 py-2">{line.credit ? formatCurrency(line.credit) : '—'}</td>

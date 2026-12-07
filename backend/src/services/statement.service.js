@@ -152,6 +152,36 @@ async function loadPaymentEvents({ tenantId, businessId }) {
   return byPaymentId;
 }
 
+/** Prepaid cash on rent receipts that has not yet been allocated to a month. */
+async function pushUnallocatedPrepaidCredits(lines, { tenantId, businessId }) {
+  const where = tenantId ? { tenantId } : { businessId };
+  const receipts = await prisma.rentReceipt.findMany({
+    where,
+    include: { allocations: true },
+    orderBy: { paymentDate: 'asc' },
+  });
+  for (const receipt of receipts) {
+    const allocated = asNumber(
+      (receipt.allocations || []).reduce((sum, a) => sum + asNumber(a.amount), 0),
+    );
+    const unallocated = Math.max(0, Number((asNumber(receipt.amount) - allocated).toFixed(2)));
+    if (!(unallocated > 0.009)) continue;
+    push(lines, {
+      date: receipt.paymentDate || receipt.createdAt,
+      description: `Prepaid rent credit (unallocated) · ${moneyLabel(unallocated)} available`,
+      type: 'PREPAYMENT_CREDIT',
+      debit: 0,
+      credit: unallocated,
+      method: receipt.method,
+      reference: receipt.reference || receipt.receiptNumber,
+      sourceType: 'RENT_RECEIPT',
+      sourceId: receipt.id,
+      isPartial: false,
+      isPrepaidCredit: true,
+    });
+  }
+}
+
 function formatUnit(unit) {
   if (!unit) return null;
   const commercialType = commercialTypeFromUsage(unit.usage, unit.commercialType);
@@ -419,6 +449,7 @@ export async function buildStatement(party, filters = {}) {
         }
       }
     }
+    await pushUnallocatedPrepaidCredits(lines, { tenantId: tenant.id });
   } else if (party.businessId) {
     const partyLoaded = await loadLeaseParty(prisma, { businessId: party.businessId });
     await prisma.$transaction((tx) => materializeLeaseSchedule(tx, partyLoaded));
@@ -556,6 +587,7 @@ export async function buildStatement(party, filters = {}) {
         }
       }
     }
+    await pushUnallocatedPrepaidCredits(lines, { businessId: business.id });
   } else if (party.shopSaleId) {
     const sale = await prisma.shopSale.findFirst({
       where: { id: party.shopSaleId, deletedAt: null },

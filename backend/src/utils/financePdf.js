@@ -709,6 +709,7 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
     const tags = [];
     if (line.isLiability) tags.push('Deposit');
     if (line.isPartial && !line.isLiability) tags.push('Partial');
+    if (line.isPrepaidCredit) tags.push('Prepaid credit');
     const sub = [tags.join(' · '), line.method, line.reference].filter(Boolean).join(' · ');
     doc.font('Helvetica').fontSize(8.8);
     const descH = doc.heightOfString(line.description || '—', { width: cols[1].w - 8 }) + (sub ? 11 : 0);

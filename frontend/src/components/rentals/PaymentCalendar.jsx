@@ -945,7 +945,7 @@ export default function PaymentCalendar({
                 step="0.01"
                 value={advanceForm.amount}
                 onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })}
-                hint={`Default ${formatCurrency((Number(amountDue) || 0) * Number(advanceForm.monthsCovered || 0))}`}
+                hint={`Optional installment amount. Default covers ${advanceForm.monthsCovered || 0} unpaid month(s) including future months (${formatCurrency((Number(amountDue) || 0) * Number(advanceForm.monthsCovered === 'custom' ? advanceForm.customMonths || 0 : advanceForm.monthsCovered || 0))}). Leftover cash is kept as prepaid credit.`}
               />
             )}
             <Input

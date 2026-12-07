@@ -150,17 +150,23 @@ export function buildLeaseSchedule(lease = {}, payments = [], opts = {}) {
   const dueDay = resolveDueDay(lease.leaseStart, lease.rentDueDay, timeZone);
   const registeredAt = lease.createdAt || lease.registeredAt || null;
 
-  const months = leaseMonthKeys({
-    leaseStart: lease.leaseStart,
-    leaseEnd: lease.leaseEnd,
-    throughMonth: opts.throughMonth || monthKeyFromDate(asOf, timeZone),
-    timeZone,
-  });
-
   const payMap = new Map();
   for (const p of payments || []) {
     if (p?.month) payMap.set(p.month, p);
   }
+
+  // Keep any already-posted months (incl. future prepaid) visible on the schedule.
+  let throughMonth = opts.throughMonth || monthKeyFromDate(asOf, timeZone);
+  for (const month of payMap.keys()) {
+    if (compareMonth(month, throughMonth) > 0) throughMonth = month;
+  }
+
+  const months = leaseMonthKeys({
+    leaseStart: lease.leaseStart,
+    leaseEnd: lease.leaseEnd,
+    throughMonth,
+    timeZone,
+  });
 
   const periods = months.map((month, index) => {
     const rentFree = isRentFreeMonth(month, lease.leaseStart, rentFreeMonths, timeZone);
