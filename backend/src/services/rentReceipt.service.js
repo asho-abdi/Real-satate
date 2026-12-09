@@ -174,14 +174,24 @@ export async function materializeLeaseSchedule(tx, party, opts = {}) {
   return { ...party, lease: refreshed };
 }
 
+function advanceThroughMonth(party, months) {
+  // Horizon must extend past already-posted months (e.g. year prepaid through Oct 2027),
+  // not only a few months past "today" — otherwise the next installment finds nothing to open.
+  let horizon = monthKeyFromDate(new Date());
+  for (const row of party?.lease?.payments || []) {
+    if (row?.month && compareMonth(row.month, horizon) > 0) horizon = row.month;
+  }
+  return addMonthsKey(horizon, Math.max(1, Number(months) || 1) + 2);
+}
+
 export async function recordAdvancePayment(tx, { party, body, user }) {
   const months = Math.max(1, Number(body.monthsCovered || body.months || 1));
   const details = pickPaymentDetails(body || {}, body.method || 'CASH');
   const paymentDate = body.paymentDate ? new Date(body.paymentDate) : new Date();
 
   // Open future rental months so prepaid / installment advances can post even when
-  // the current month (and earlier) are already fully paid.
-  const throughMonth = addMonthsKey(monthKeyFromDate(new Date()), months + 2);
+  // earlier periods (including far-future prepaid months) are already fully paid.
+  const throughMonth = advanceThroughMonth(party, months);
   let working = await materializeLeaseSchedule(tx, party, { throughMonth });
   let schedule = buildLeaseSchedule(working.lease, working.lease.payments || [], {
     throughMonth,
