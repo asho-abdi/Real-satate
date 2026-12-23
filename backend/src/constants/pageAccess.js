@@ -54,6 +54,8 @@ export const PAGE_PERMISSIONS = Object.freeze({
     'tenants:delete',
     'units:read',
     'buildings:read',
+    'payments:read',
+    'payments:create',
   ],
   'commercial-spaces': [
     'businesses:read',
@@ -62,6 +64,8 @@ export const PAGE_PERMISSIONS = Object.freeze({
     'businesses:delete',
     'units:read',
     'buildings:read',
+    'payments:read',
+    'payments:create',
   ],
   bookings: [
     'bookings:read',
@@ -70,6 +74,8 @@ export const PAGE_PERMISSIONS = Object.freeze({
     'bookings:delete',
     'units:read',
     'buildings:read',
+    'payments:read',
+    'payments:create',
   ],
   expenses: ['expenses:read', 'expenses:create', 'expenses:update', 'expenses:delete', 'buildings:read'],
   payments: [
