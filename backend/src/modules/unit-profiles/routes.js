@@ -254,6 +254,7 @@ router.get(
       : activeSale
         ? {
             salePrice: money(activeSale.salePrice),
+            currency: activeSale.currency || 'KES',
             amountPaid: money(activeSale.amountPaid),
             balance: Math.max(0, money(activeSale.salePrice) - money(activeSale.amountPaid)),
             monthlyMaintenance: money(activeSale.monthlyMaintenance),
@@ -306,6 +307,7 @@ router.get(
         ? {
             ...activeSale,
             salePrice: money(activeSale.salePrice),
+            currency: activeSale.currency || 'KES',
             amountPaid: money(activeSale.amountPaid),
             balance: Math.max(0, money(activeSale.salePrice) - money(activeSale.amountPaid)),
             monthlyMaintenance: money(activeSale.monthlyMaintenance),

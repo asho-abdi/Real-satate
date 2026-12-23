@@ -775,6 +775,8 @@ model ShopSale {
   identityDocument     String?
   identityDocumentName String?
   salePrice            Decimal          @db.Decimal(12, 2)
+  /// KES for most sales; USD for G-shop sales
+  currency             String           @default("KES")
   saleDate             DateTime
   amountPaid           Decimal          @default(0) @db.Decimal(12, 2)
   paymentStatus        PaymentStatus    @default(UNPAID)

@@ -13,6 +13,12 @@ import Badge from '../../components/ui/Badge.jsx';
 import Spinner from '../../components/ui/Spinner.jsx';
 import PaymentCalendar from '../../components/rentals/PaymentCalendar.jsx';
 import { formatCurrency, formatDate, cn } from '../../utils/format.js';
+import {
+  formatSaleMoney,
+  isGShopUnit,
+  listingSalePriceForDeal,
+  saleCurrencyOf,
+} from '../../utils/saleCurrency.js';
 import { rentalApi, resolveIdentityAttachment } from '../../services/rentalApi.js';
 import IdentityDocumentField from '../../components/ui/IdentityDocumentField.jsx';
 import PaymentMethodFields from '../../components/payments/PaymentMethodFields.jsx';
@@ -283,7 +289,17 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
   const onRoom = (id) => {
     setRoomId(id);
     const r = rooms.find((x) => x.id === id);
-    if (r) setForm((f) => ({ ...f, monthlyRent: r.monthlyRent, discount: r.discount || 0 }));
+    if (r) {
+      setForm((f) => ({
+        ...f,
+        monthlyRent: r.monthlyRent,
+        discount: r.discount || 0,
+        salePrice:
+          f.dealType === 'SALE' && r.salePrice
+            ? String(listingSalePriceForDeal(r, 'SALE'))
+            : f.salePrice,
+      }));
+    }
   };
 
   const register = async () => {
@@ -534,7 +550,17 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
             <Select
               label="Business model"
               value={form.dealType}
-              onChange={(e) => setForm({ ...form, dealType: e.target.value })}
+              onChange={(e) => {
+                const dealType = e.target.value;
+                setForm((f) => ({
+                  ...f,
+                  dealType,
+                  salePrice:
+                    dealType === 'SALE' && selectedRoom?.salePrice
+                      ? String(listingSalePriceForDeal(selectedRoom, 'SALE'))
+                      : f.salePrice,
+                }));
+              }}
             >
               {copy.dealTypes.map((d) => (
                 <option key={d.value} value={d.value}>{d.label}</option>
@@ -585,7 +611,11 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
               disabled={!regBuildingId}
               options={availableUnits.map((r) => ({
                 value: r.id,
-                label: `${r.roomNumber} · ${formatCurrency(r.monthlyRent || r.salePrice || 0)}`,
+                label: `${r.roomNumber} · ${
+                  form.dealType === 'SALE' && isGShopUnit(r)
+                    ? formatSaleMoney(listingSalePriceForDeal(r, 'SALE') || 0, 'USD')
+                    : formatCurrency(r.monthlyRent || r.salePrice || 0)
+                }`,
                 searchText: `${r.roomNumber || ''} ${r.unitType || ''} ${r.usage || ''}`,
               }))}
               onChange={(next) => onRoom(next)}
@@ -620,10 +650,19 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
             {form.dealType === 'SALE' ? (
               <>
                 <Input
-                  label="Sale price"
+                  label={
+                    selectedRoom && isGShopUnit(selectedRoom)
+                      ? 'Sale price (USD)'
+                      : 'Sale price (KES)'
+                  }
                   type="number"
                   value={form.salePrice}
                   onChange={(e) => setForm({ ...form, salePrice: e.target.value })}
+                  hint={
+                    selectedRoom && isGShopUnit(selectedRoom)
+                      ? 'G shops are sold in USD only. Enter the USD amount, e.g. 90000.'
+                      : undefined
+                  }
                 />
                 <Input
                   label="Sale date"
@@ -632,16 +671,21 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
                   onChange={(e) => setForm({ ...form, saleDate: e.target.value })}
                 />
                 <Input
-                  label="Amount paid"
+                  label={
+                    selectedRoom && isGShopUnit(selectedRoom)
+                      ? 'Amount paid (USD)'
+                      : 'Amount paid (KES)'
+                  }
                   type="number"
                   value={form.amountPaid}
                   onChange={(e) => setForm({ ...form, amountPaid: e.target.value })}
                 />
                 <Input
-                  label="Monthly charge (owner)"
+                  label="Owner service fee (monthly, KES)"
                   type="number"
                   value={form.monthlyMaintenance}
                   onChange={(e) => setForm({ ...form, monthlyMaintenance: e.target.value })}
+                  hint="This is the monthly service fee charged to the owner after the sale. It is not rent or a lease amount."
                 />
               </>
             ) : (
@@ -1142,25 +1186,25 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                     Sale payment
                   </Button>
                   <Button onClick={() => openMaint(s)}>
-                    Monthly charge
+                    Service fee
                   </Button>
                 </div>
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
                 <div>
                   <p className="text-[var(--text-muted)]">Sale price</p>
-                  <p className="font-medium">{formatCurrency(s.salePrice)}</p>
+                  <p className="font-medium">{formatSaleMoney(s.salePrice, saleCurrencyOf(s))}</p>
                 </div>
                 <div>
                   <p className="text-[var(--text-muted)]">Paid</p>
-                  <p className="font-medium">{formatCurrency(s.amountPaid)}</p>
+                  <p className="font-medium">{formatSaleMoney(s.amountPaid, saleCurrencyOf(s))}</p>
                 </div>
                 <div>
                   <p className="text-[var(--text-muted)]">Remaining</p>
-                  <p className="font-medium">{formatCurrency(s.balance)}</p>
+                  <p className="font-medium">{formatSaleMoney(s.balance, saleCurrencyOf(s))}</p>
                 </div>
                 <div>
-                  <p className="text-[var(--text-muted)]">Monthly charge</p>
+                  <p className="text-[var(--text-muted)]">Owner service fee</p>
                   <p className="font-medium">{formatCurrency(s.monthlyMaintenance || 0)}</p>
                 </div>
               </div>
@@ -1173,7 +1217,7 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                         {s.salePayments.map((p) => (
                           <li key={p.id} className="flex justify-between gap-2 border-b border-[var(--border)] py-1">
                             <span>{formatDate(p.paymentDate)} · {p.paymentMethod || '—'}</span>
-                            <span className="font-medium">{formatCurrency(p.amount)}</span>
+                            <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(s))}</span>
                           </li>
                         ))}
                       </ul>
@@ -1224,7 +1268,12 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
       >
         {payModal ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Input label="Amount" type="number" value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+            <Input
+              label={saleCurrencyOf(payModal) === 'USD' ? 'Amount (USD)' : 'Amount (KES)'}
+              type="number"
+              value={payForm.amount}
+              onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })}
+            />
             <Input label="Date" type="date" value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} />
             <div className="sm:col-span-2">
               <PaymentMethodFields
@@ -1254,7 +1303,7 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
       <Modal
         open={Boolean(maintModal)}
         onClose={() => !saving && setMaintModal(null)}
-        title="Record monthly charge payment"
+        title="Record owner service fee"
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setMaintModal(null)} disabled={saving}>Cancel</Button>

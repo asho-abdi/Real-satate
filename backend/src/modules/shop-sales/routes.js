@@ -21,6 +21,7 @@ import {
   pickPaymentDetails,
 } from '../../utils/paymentMethod.js';
 import { ensurePaymentReceipt } from '../../services/financeReceipt.service.js';
+import { normalizeSaleCurrency, saleCurrencyForUnit } from '../../utils/saleCurrency.js';
 
 const router = Router();
 router.use(authenticate);
@@ -54,6 +55,7 @@ function serialize(s, ownerCharges = []) {
     ...s,
     commercialType,
     salePrice,
+    currency: normalizeSaleCurrency(s.currency, s.unit),
     amountPaid,
     balance: Math.max(0, Math.round((salePrice - amountPaid) * 100) / 100),
     monthlyMaintenance: Number(s.monthlyMaintenance || 0),
@@ -223,6 +225,7 @@ router.post(
     if (activeBiz) throw new AppError('This shop has an active rental lease — end it first', 409);
 
     const price = Number(salePrice);
+    const currency = saleCurrencyForUnit(unit);
     const paid = Math.min(Math.max(0, Number(amountPaid) || 0), price);
     const paymentMethodValue = normalizePaymentMethod(paymentMethod, { fallback: 'CASH' });
     const payDetails =
@@ -241,6 +244,7 @@ router.post(
           identityDocument: identityDocument || null,
           identityDocumentName: identityDocumentName || null,
           salePrice: price,
+          currency,
           saleDate: new Date(saleDate),
           amountPaid: paid,
           paymentStatus: derivePaymentStatus(paid, price),
@@ -302,6 +306,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const sale = await prisma.shopSale.findFirst({
       where: { id: req.params.id, deletedAt: null },
+      include: { unit: { select: { usage: true, commercialType: true, roomNumber: true } } },
     });
     if (!sale) throw new AppError('Shop sale not found', 404);
     await assertUnitBuildingAccess(req.user, sale.unitId, req.user.buildingIds);
@@ -350,6 +355,7 @@ router.post(
         paymentDate: paymentDate || new Date(),
         description: 'Sale payment received',
         createdById: req.user.id || null,
+        meta: { currency: normalizeSaleCurrency(sale.currency, sale.unit) },
       });
       if (receipt?.number) {
         await tx.shopSalePayment.update({

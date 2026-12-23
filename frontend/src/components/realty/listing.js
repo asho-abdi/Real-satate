@@ -1,4 +1,5 @@
 import { formatCurrency } from '../../utils/format.js';
+import { formatSaleMoney, isGShopUnit } from '../../utils/saleCurrency.js';
 
 export const CATEGORY_FILTERS = [
   { value: '', label: 'All types' },
@@ -35,10 +36,18 @@ export function priceLabel(item) {
     return bits.join(' · ') || 'Rate on request';
   }
   if (item.offer === 'purchase') {
-    return item.salePrice ? formatCurrency(item.salePrice) : 'Price on request';
+    return item.salePrice
+      ? isGShopUnit(item)
+        ? formatSaleMoney(item.salePrice, 'USD')
+        : formatCurrency(item.salePrice)
+      : 'Price on request';
   }
   if (item.offer === 'both') {
-    const sale = item.salePrice ? formatCurrency(item.salePrice) : null;
+    const sale = item.salePrice
+      ? isGShopUnit(item)
+        ? formatSaleMoney(item.salePrice, 'USD')
+        : formatCurrency(item.salePrice)
+      : null;
     const rent = item.monthlyRent ? `${formatCurrency(item.monthlyRent)} / month` : null;
     return [sale, rent].filter(Boolean).join(' · ') || 'Price on request';
   }

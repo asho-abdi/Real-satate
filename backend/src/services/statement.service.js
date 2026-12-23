@@ -10,6 +10,11 @@ import {
   loadLeaseParty,
   materializeLeaseSchedule,
 } from './rentReceipt.service.js';
+import { parseUsdKesRate } from '../utils/currency.js';
+import {
+  kesAmountToSaleCurrency,
+  normalizeSaleCurrency,
+} from '../utils/saleCurrency.js';
 
 function monthLabel(yyyyMm) {
   const [y, m] = String(yyyyMm || '').split('-').map(Number);
@@ -310,6 +315,7 @@ function finalizeStatement(lines, filters) {
 export async function buildStatement(party, filters = {}) {
   let customer = null;
   let unit = null;
+  let statementCurrency = 'KES';
   const lines = [];
 
   if (party.tenantId) {
@@ -604,6 +610,10 @@ export async function buildStatement(party, filters = {}) {
       type: 'buyer',
     };
     unit = sale.unit;
+    const saleCurrency = normalizeSaleCurrency(sale.currency, sale.unit);
+    statementCurrency = saleCurrency;
+    const rateRow = await prisma.setting.findUnique({ where: { key: 'currency.usdKesRate' } });
+    const usdKesRate = parseUsdKesRate(rateRow?.value);
 
     push(lines, {
       date: sale.saleDate,
@@ -637,9 +647,9 @@ export async function buildStatement(party, filters = {}) {
     for (const c of charges) {
       push(lines, {
         date: c.chargeDate,
-        description: c.description || 'Owner / maintenance charge',
+        description: c.description || 'Owner service fee',
         type: 'MAINTENANCE',
-        debit: asNumber(c.amountDue),
+        debit: kesAmountToSaleCurrency(c.amountDue, saleCurrency, usdKesRate),
         credit: 0,
         method: null,
         reference: null,
@@ -652,7 +662,7 @@ export async function buildStatement(party, filters = {}) {
           description: `Payment — ${c.description || c.category}`,
           type: 'PAYMENT',
           debit: 0,
-          credit: asNumber(c.amountPaid),
+          credit: kesAmountToSaleCurrency(c.amountPaid, saleCurrency, usdKesRate),
           method: c.method,
           reference: c.reference || c.receiptNumber,
           sourceType: 'LEASE_CHARGE',
@@ -669,6 +679,7 @@ export async function buildStatement(party, filters = {}) {
   return {
     customer,
     unit: formatUnit(unit),
+    currency: statementCurrency,
     lines: displayLines,
     summary,
   };

@@ -6,7 +6,7 @@ import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Spinner from '../ui/Spinner.jsx';
 import { rentalApi } from '../../services/rentalApi.js';
-import { formatCurrency } from '../../utils/format.js';
+import { formatSaleMoney } from '../../utils/saleCurrency.js';
 import { labelMethod } from '../../utils/labels.js';
 import { openPdfBlob } from '../../utils/financeDocs.js';
 
@@ -103,6 +103,7 @@ export default function StatementModal({ open, onClose, party }) {
   };
 
   const summary = statement?.summary || {};
+  const money = (v) => formatSaleMoney(v, statement?.currency);
 
   return (
     <Modal
@@ -179,25 +180,25 @@ export default function StatementModal({ open, onClose, party }) {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Opening</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.openingBalance || 0)}</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text)]">{money(summary.openingBalance || 0)}</p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Total debit</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.totalDebit || 0)}</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text)]">{money(summary.totalDebit || 0)}</p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Total credit</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.totalCredit || 0)}</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text)]">{money(summary.totalCredit || 0)}</p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Closing / outstanding</p>
               <p className="mt-1 text-lg font-bold text-[var(--text)]">
-                {formatCurrency(summary.closingBalance ?? summary.outstandingBalance ?? 0)}
+                {money(summary.closingBalance ?? summary.outstandingBalance ?? 0)}
               </p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Credit balance</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.creditBalance || 0)}</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text)]">{money(summary.creditBalance || 0)}</p>
               <p className="text-[11px] text-[var(--text-muted)]">Overpayment available</p>
             </div>
             {Number(summary.partialPaymentTotal) > 0 ? (
@@ -206,7 +207,7 @@ export default function StatementModal({ open, onClose, party }) {
                   Partial payments
                 </p>
                 <p className="mt-1 text-lg font-bold text-amber-900 dark:text-amber-100">
-                  {formatCurrency(summary.partialPaymentTotal || 0)}
+                  {money(summary.partialPaymentTotal || 0)}
                 </p>
                 <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
                   Installments toward unpaid months
@@ -215,7 +216,7 @@ export default function StatementModal({ open, onClose, party }) {
             ) : null}
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Deposits held</p>
-              <p className="mt-1 text-lg font-bold text-[var(--text)]">{formatCurrency(summary.depositsHeld || 0)}</p>
+              <p className="mt-1 text-lg font-bold text-[var(--text)]">{money(summary.depositsHeld || 0)}</p>
               <p className="text-[11px] text-[var(--text-muted)]">Liability — not revenue</p>
             </div>
           </div>
@@ -257,9 +258,9 @@ export default function StatementModal({ open, onClose, party }) {
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-2">{line.debit ? formatCurrency(line.debit) : '—'}</td>
-                    <td className="px-3 py-2">{line.credit ? formatCurrency(line.credit) : '—'}</td>
-                    <td className="px-3 py-2 font-medium">{formatCurrency(line.balance)}</td>
+                    <td className="px-3 py-2">{line.debit ? money(line.debit) : '—'}</td>
+                    <td className="px-3 py-2">{line.credit ? money(line.credit) : '—'}</td>
+                    <td className="px-3 py-2 font-medium">{money(line.balance)}</td>
                     <td className="px-3 py-2 text-[var(--text-muted)]">
                       {[labelMethod(line.method), line.reference].filter(Boolean).join(' · ') || '—'}
                     </td>

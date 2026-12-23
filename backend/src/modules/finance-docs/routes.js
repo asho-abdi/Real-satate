@@ -374,6 +374,7 @@ router.get(
         securityDepositPaid: meta.securityDepositPaid,
         securityDepositHeld: meta.securityDepositHeld,
         securityDepositStatus: meta.securityDepositStatus,
+        currency: meta.currency || null,
         createdAt: row.createdAt,
       },
       company,

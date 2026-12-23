@@ -12,6 +12,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import Spinner from '../../components/ui/Spinner.jsx';
 import PaymentMethodFields from '../../components/payments/PaymentMethodFields.jsx';
 import { formatCurrency, formatDate } from '../../utils/format.js';
+import { formatSaleMoney } from '../../utils/saleCurrency.js';
 import { rentalApi } from '../../services/rentalApi.js';
 
 const KIND_LABEL = {
@@ -189,9 +190,9 @@ export default function Outstanding() {
                         <span className="block text-xs text-[var(--text-muted)]">{r.month}</span>
                       ) : null}
                     </td>
-                    <td className="py-3">{formatCurrency(r.amountDue)}</td>
-                    <td className="py-3">{formatCurrency(r.amountPaid)}</td>
-                    <td className="py-3 font-semibold">{formatCurrency(r.balance)}</td>
+                    <td className="py-3">{r.kind === 'SALE_BALANCE' ? formatSaleMoney(r.amountDue, r.currency) : formatCurrency(r.amountDue)}</td>
+                    <td className="py-3">{r.kind === 'SALE_BALANCE' ? formatSaleMoney(r.amountPaid, r.currency) : formatCurrency(r.amountPaid)}</td>
+                    <td className="py-3 font-semibold">{r.kind === 'SALE_BALANCE' ? formatSaleMoney(r.balance, r.currency) : formatCurrency(r.balance)}</td>
                     <td className="py-3">
                       <Badge status={tone(r.status, r.balance)}>{tone(r.status, r.balance)}</Badge>
                     </td>

@@ -75,7 +75,7 @@ function streamFinanceA4Pdf(res, docMeta, company = {}) {
   const isReceipt = docMeta.type === 'RECEIPT';
   const title = isReceipt ? 'Receipt#' : 'Invoice #';
   const companyName = prettyCompany(company.companyName || company['app.name']);
-  const currency = company.currency || 'KES';
+  const currency = docMeta.currency || company.currency || 'KES';
   const kes = (v) =>
     `${currency} ${Number(v || 0).toLocaleString('en-KE', {
       minimumFractionDigits: 2,
@@ -431,7 +431,7 @@ function streamFinanceSlipPdf(res, docMeta, company = {}) {
   const isReceipt = docMeta.type === 'RECEIPT';
   const title = isReceipt ? 'PAYMENT RECEIPT' : 'INVOICE';
   const companyName = company.companyName || company['app.name'] || 'RJK REALTY';
-  const currency = company.currency || 'KES';
+  const currency = docMeta.currency || company.currency || 'KES';
 
   const filename = `${docMeta.number || title}.pdf`.replace(/[^\w.-]+/g, '_');
   res.setHeader('Content-Type', 'application/pdf');
@@ -555,7 +555,7 @@ function streamFinanceSlipPdf(res, docMeta, company = {}) {
  */
 export function streamStatementPdf(res, statement, company = {}, opts = {}) {
   const companyName = prettyCompany(company.companyName || company['app.name']);
-  const currency = company.currency || 'KES';
+  const currency = statement.currency || company.currency || 'KES';
   const filename = `Statement-${(statement.customer?.name || 'customer').replace(/[^\w.-]+/g, '_')}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

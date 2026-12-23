@@ -7,7 +7,8 @@ import { success } from '../../utils/apiResponse.js';
 import { AppError } from '../../utils/AppError.js';
 import { currentMonthKey } from '../../utils/rent.js';
 import { exportExcel, exportPdf } from '../../utils/export.js';
-import { formatMoney } from '../../utils/currency.js';
+import { formatMoney, parseUsdKesRate } from '../../utils/currency.js';
+import { isGShopUnit, normalizeSaleCurrency, saleAmountToKes } from '../../utils/saleCurrency.js';
 import {
   assertBuildingAccess,
   paymentBuildingFilter,
@@ -744,14 +745,19 @@ router.get(
           paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
           ...nestedScope,
         },
-        select: { salePrice: true, amountPaid: true },
+        select: { salePrice: true, amountPaid: true, currency: true, unit: { select: { usage: true, roomNumber: true } } },
       }),
     ]);
 
+    const rateRow = await prisma.setting.findUnique({ where: { key: 'currency.usdKesRate' } });
+    const usdKesRate = parseUsdKesRate(rateRow?.value);
     const outstandingPayments =
       outstandingAll.reduce((s, p) => s + (Number(p.amountDue) - Number(p.amountPaid)), 0) +
       outstandingCharges.reduce((s, c) => s + (Number(c.amountDue) - Number(c.amountPaid)), 0) +
-      outstandingSales.reduce((s, sale) => s + (Number(sale.salePrice) - Number(sale.amountPaid)), 0);
+      outstandingSales.reduce((s, sale) => {
+        const bal = Number(sale.salePrice) - Number(sale.amountPaid);
+        return s + saleAmountToKes(bal, normalizeSaleCurrency(sale.currency, sale.unit), usdKesRate);
+      }, 0);
 
     const [
       forSale,
@@ -877,9 +883,9 @@ router.get(
         },
         select: { totalAmount: true, amountPaid: true },
       }),
-      prisma.unit.aggregate({
+      prisma.unit.findMany({
         where: { deletedAt: null, status: 'SOLD', ...buildingScope },
-        _sum: { salePrice: true },
+        select: { salePrice: true, usage: true, roomNumber: true },
       }),
       prisma.booking.aggregate({
         where: {
@@ -946,7 +952,13 @@ router.get(
           Number(maintenanceAgg._sum.amount || 0)) *
           100,
       ) / 100,
-      totalSales: Number(salesAgg._sum.salePrice || 0),
+      totalSales: (salesAgg || []).reduce((sum, u) => {
+        const price = Number(u.salePrice || 0);
+        if (isGShopUnit(u) && price > 0 && price < 200000) {
+          return sum + saleAmountToKes(price, 'USD', 130);
+        }
+        return sum + price;
+      }, 0),
       workActive,
       workCompleted,
       workPending,
@@ -1088,6 +1100,7 @@ router.get(
       id: true,
       roomNumber: true,
       usage: true,
+      commercialType: true,
       building: { select: { name: true, code: true } },
       floor: { select: { name: true, level: true } },
     };
@@ -1217,6 +1230,7 @@ router.get(
       ...sales.map((s) => {
         const amountDue = money(s.salePrice);
         const amountPaid = money(s.amountPaid);
+        const currency = normalizeSaleCurrency(s.currency, s.unit);
         return {
           id: s.id,
           kind: 'SALE_BALANCE',
@@ -1230,6 +1244,7 @@ router.get(
           month: null,
           description: `${usageLabel(s.unit?.usage)} sale balance`,
           usage: s.unit?.usage || null,
+          currency,
           amountDue,
           amountPaid,
           balance: remaining(amountDue, amountPaid),
@@ -1265,7 +1280,13 @@ router.get(
       }),
     ].filter((r) => r.balance > 0);
 
-    const total = items.reduce((s, r) => s + r.balance, 0);
+    const rateRow = await prisma.setting.findUnique({ where: { key: 'currency.usdKesRate' } });
+    const usdKesRate = parseUsdKesRate(rateRow?.value);
+    const kesBalance = (row) =>
+      row.kind === 'SALE_BALANCE'
+        ? saleAmountToKes(row.balance, row.currency, usdKesRate)
+        : row.balance;
+    const total = items.reduce((s, r) => s + kesBalance(r), 0);
 
     return success(res, {
       total: money(total),
@@ -1280,7 +1301,7 @@ router.get(
           items.filter((i) => i.kind === 'OWNER_MONTHLY').reduce((s, i) => s + i.balance, 0),
         ),
         saleBalance: money(
-          items.filter((i) => i.kind === 'SALE_BALANCE').reduce((s, i) => s + i.balance, 0),
+          items.filter((i) => i.kind === 'SALE_BALANCE').reduce((s, i) => s + kesBalance(i), 0),
         ),
         guest: money(items.filter((i) => i.kind === 'GUEST').reduce((s, i) => s + i.balance, 0)),
       },

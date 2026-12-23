@@ -26,6 +26,7 @@ import api from '../../services/api.js';
 import UnitImageGallery from '../../components/ui/UnitImageGallery.jsx';
 import GuestPricingFields, { guestPricingError } from '../../components/units/GuestPricingFields.jsx';
 import MoneyKesField from '../../components/units/MoneyKesField.jsx';
+import { isGShopUnit } from '../../utils/saleCurrency.js';
 import {
   FormSection,
   LeasePricingFields,
@@ -938,13 +939,24 @@ export default function BuildingDetail() {
               <div className="space-y-4">
                 <LeasePricingFields form={roomForm} onChange={setRoomForm} />
                 {roomForm.usage === 'shop' || roomForm.usage === 'office' ? (
-                  <MoneyKesField
-                    className="max-w-xl"
-                    label="Sale price (optional)"
-                    value={roomForm.salePrice}
-                    onChange={(salePrice) => setRoomForm({ ...roomForm, salePrice })}
-                    hint="Only if this unit is for sale, not just rent."
-                  />
+                  isGShopUnit({ usage: roomForm.usage, roomNumber: roomForm.roomNumber }) ? (
+                    <Input
+                      className="max-w-xl"
+                      label="Sale price (USD, optional)"
+                      type="number"
+                      value={roomForm.salePrice}
+                      onChange={(e) => setRoomForm({ ...roomForm, salePrice: e.target.value })}
+                      hint="G shops are listed and sold in USD. Rent stays in KES."
+                    />
+                  ) : (
+                    <MoneyKesField
+                      className="max-w-xl"
+                      label="Sale price (optional)"
+                      value={roomForm.salePrice}
+                      onChange={(salePrice) => setRoomForm({ ...roomForm, salePrice })}
+                      hint="Only if this unit is for sale, not just rent."
+                    />
+                  )
                 ) : null}
                 <Input
                   label="Standing discount (optional)"

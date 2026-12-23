@@ -13,6 +13,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import UnitImageGallery from '../../components/ui/UnitImageGallery.jsx';
 import { APP_NAME } from '../../utils/constants.js';
 import { formatCurrency, formatDate, cn } from '../../utils/format.js';
+import { formatSaleMoney, saleCurrencyOf } from '../../utils/saleCurrency.js';
 import { rentalApi } from '../../services/rentalApi.js';
 import PaymentMethodFields from '../../components/payments/PaymentMethodFields.jsx';
 import FinanceDocActions from '../../components/finance/FinanceDocActions.jsx';
@@ -635,11 +636,11 @@ export default function UnitProfile() {
         ? moneyCards(
             profile.profileMode === 'SOLD'
               ? [
-                  { label: 'Sale price', value: formatCurrency(financial.salePrice || 0) },
-                  { label: 'Paid', value: formatCurrency(financial.amountPaid || 0) },
-                  { label: 'Balance', value: formatCurrency(financial.balance || 0) },
+                  { label: 'Sale price', value: formatSaleMoney(financial.salePrice || 0, financial.currency) },
+                  { label: 'Paid', value: formatSaleMoney(financial.amountPaid || 0, financial.currency) },
+                  { label: 'Balance', value: formatSaleMoney(financial.balance || 0, financial.currency) },
                   {
-                    label: 'Monthly payment',
+                    label: 'Owner service fee',
                     value: formatCurrency(financial.monthlyMaintenance || 0),
                   },
                   {
@@ -737,8 +738,8 @@ export default function UnitProfile() {
               <dl className="grid gap-3 sm:grid-cols-2 text-sm">
                 <div><dt className="text-[var(--text-muted)]">Owner</dt><dd className="font-medium">{profile.activeSale.buyerName}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Sale date</dt><dd className="font-medium">{formatDate(profile.activeSale.saleDate)}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Sale price</dt><dd className="font-medium">{formatCurrency(profile.activeSale.salePrice)}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Balance</dt><dd className="font-medium">{formatCurrency(profile.activeSale.balance)}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Sale price</dt><dd className="font-medium">{formatSaleMoney(profile.activeSale.salePrice, saleCurrencyOf(profile.activeSale))}</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Balance</dt><dd className="font-medium">{formatSaleMoney(profile.activeSale.balance, saleCurrencyOf(profile.activeSale))}</dd></div>
               </dl>
             </Card>
           ) : (
@@ -791,18 +792,18 @@ export default function UnitProfile() {
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Sale price</dt>
-                <dd className="font-medium">{formatCurrency(profile.activeSale?.salePrice || 0)}</dd>
+                <dd className="font-medium">{formatSaleMoney(profile.activeSale?.salePrice || 0, saleCurrencyOf(profile.activeSale))}</dd>
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Sale paid</dt>
-                <dd className="font-medium">{formatCurrency(profile.activeSale?.amountPaid || 0)}</dd>
+                <dd className="font-medium">{formatSaleMoney(profile.activeSale?.amountPaid || 0, saleCurrencyOf(profile.activeSale))}</dd>
               </div>
               <div>
                 <dt className="text-[var(--text-muted)]">Sale balance</dt>
-                <dd className="font-medium">{formatCurrency(profile.activeSale?.balance || 0)}</dd>
+                <dd className="font-medium">{formatSaleMoney(profile.activeSale?.balance || 0, saleCurrencyOf(profile.activeSale))}</dd>
               </div>
               <div>
-                <dt className="text-[var(--text-muted)]">Monthly charge</dt>
+                <dt className="text-[var(--text-muted)]">Owner service fee</dt>
                 <dd className="font-medium">{formatCurrency(profile.activeSale?.monthlyMaintenance || 0)}</dd>
               </div>
             </dl>
@@ -816,7 +817,7 @@ export default function UnitProfile() {
                 {profile.activeSale.salePayments.map((p) => (
                   <li key={p.id} className="flex justify-between gap-2 border-b border-[var(--border)] py-2">
                     <span>{formatDate(p.paymentDate)} · {p.method || p.paymentMethod || '—'}</span>
-                    <span className="font-medium">{formatCurrency(p.amount)}</span>
+                    <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(profile.activeSale))}</span>
                   </li>
                 ))}
               </ul>
@@ -1005,7 +1006,7 @@ export default function UnitProfile() {
         >
           <p className="mb-3 text-sm text-[var(--text-muted)]">
             {profile.profileMode === 'SOLD'
-              ? `Owner monthly charges live here (not under Maintenance repairs). Monthly amount: ${formatCurrency(profile.activeSale?.monthlyMaintenance || 0)}. Sale balance stays separate.`
+              ? `Owner service fees live here (not rent, and not Maintenance repairs). Monthly service fee: ${formatCurrency(profile.activeSale?.monthlyMaintenance || 0)}. Sale balance stays separate.`
               : 'Utilities, late fees, parking, service fees, and other billable items. These are included in Total Due and Outstanding. Repair work belongs under Maintenance.'}
           </p>
           {!(profile.profileMode === 'SOLD' ? profile.ownerCharges : lease?.charges)?.length ? (

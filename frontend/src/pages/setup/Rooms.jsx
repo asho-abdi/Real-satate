@@ -19,6 +19,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import UnitImageGallery from '../../components/ui/UnitImageGallery.jsx';
 import { UNIT_STATUSES, UNIT_TYPES } from '../../utils/constants.js';
 import { formatCurrency, cn } from '../../utils/format.js';
+import { isGShopUnit } from '../../utils/saleCurrency.js';
 import { usageToApi, usageAfterUnitTypeChange } from '../../utils/labels.js';
 import { rentalApi } from '../../services/rentalApi.js';
 import GuestPricingFields, { guestPricingError } from '../../components/units/GuestPricingFields.jsx';
@@ -809,12 +810,23 @@ export default function Rooms() {
               <LeasePricingFields form={roomForm} onChange={setRoomForm} />
             )}
             {roomForm.usage === 'shop' || roomForm.usage === 'office' ? (
-              <MoneyKesField
-                className="mt-4 max-w-xl"
-                label="Sale price (optional)"
-                value={roomForm.salePrice}
-                onChange={(salePrice) => setRoomForm({ ...roomForm, salePrice })}
-              />
+              isGShopUnit({ usage: roomForm.usage, roomNumber: roomForm.roomNumber }) ? (
+                <Input
+                  className="mt-4 max-w-xl"
+                  label="Sale price (USD, optional)"
+                  type="number"
+                  value={roomForm.salePrice}
+                  onChange={(e) => setRoomForm({ ...roomForm, salePrice: e.target.value })}
+                  hint="G shops are listed and sold in USD. Rent stays in KES."
+                />
+              ) : (
+                <MoneyKesField
+                  className="mt-4 max-w-xl"
+                  label="Sale price (optional)"
+                  value={roomForm.salePrice}
+                  onChange={(salePrice) => setRoomForm({ ...roomForm, salePrice })}
+                />
+              )
             ) : null}
             <Input className="mt-4 max-w-xs" label="Standing discount (optional)" type="number" value={roomForm.discount} onChange={(e) => setRoomForm({ ...roomForm, discount: e.target.value })} />
           </FormSection>
