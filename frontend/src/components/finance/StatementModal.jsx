@@ -173,6 +173,12 @@ export default function StatementModal({ open, onClose, party }) {
                 {statement.customer.rentFreeMonths
                   ? ` · ${statement.customer.rentFreeMonths} rent-free month(s)`
                   : ''}
+                {statement.customer.gracePeriodMonths
+                  ? ` · ${statement.customer.gracePeriodMonths} month(s) grace period`
+                  : ''}
+                {statement.customer.leaseEnd
+                  ? ` · Lease end ${String(statement.customer.leaseEnd).slice(0, 10)}`
+                  : ''}
               </p>
             ) : null}
           </div>

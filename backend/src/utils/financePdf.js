@@ -31,8 +31,88 @@ function dateStr(v) {
  */
 export function streamFinanceDocumentPdf(res, rawMeta, company = {}, opts = {}) {
   const docMeta = Object.fromEntries(Object.entries(rawMeta || {}).map(([k, v]) => [k, typeof v === 'string' ? pdfText(v) : v]));
+  if (docMeta.type === 'CREDIT_NOTE') return streamCreditNotePdf(res, docMeta, company);
   if (opts.format === 'slip') return streamFinanceSlipPdf(res, docMeta, company);
   return streamFinanceA4Pdf(res, docMeta, company);
+}
+
+function streamCreditNotePdf(res, docMeta, company = {}) {
+  const companyName = prettyCompany(company.companyName || company['app.name']);
+  const currency = docMeta.currency || company.currency || 'KES';
+  const cn = docMeta.creditNote || {};
+  const amt = (v) =>
+    `${currency} ${Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const filename = `${docMeta.number || 'CREDIT_NOTE'}.pdf`.replace(/[^\w.-]+/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+  const margin = 46;
+  const doc = new PDFDocument({
+    size: 'A4',
+    margin,
+    bufferPages: true,
+    info: { Title: `Credit note ${docMeta.number || ''}`.trim(), Author: companyName },
+  });
+  doc.pipe(res);
+  const CW = doc.page.width - margin * 2;
+
+  let y = letterhead(doc, {
+    margin,
+    title: 'Credit note',
+    subtitle: docMeta.number || '',
+    metaLines: [`Issued ${longDate(docMeta.createdAt || docMeta.paymentDate)}`],
+  });
+
+  label(doc, 'Customer', margin, y);
+  doc.font('Helvetica-Bold').fontSize(12).fillColor(RJK.ink).text(docMeta.customerName || '—', margin, y + 14, { width: CW });
+  doc.font('Helvetica').fontSize(9).fillColor(RJK.muted);
+  if (docMeta.customerPhone) doc.text(docMeta.customerPhone, margin, doc.y + 3, { width: CW });
+  const place = [docMeta.buildingName, docMeta.floorName, docMeta.unitNumber ? `Unit ${docMeta.unitNumber}` : null]
+    .filter(Boolean)
+    .join(' · ');
+  if (place) doc.text(place, margin, doc.y + 2, { width: CW });
+  y = doc.y + 24;
+
+  const row = (k, v, bold = false) => {
+    doc.font('Helvetica').fontSize(10).fillColor(RJK.muted).text(k, margin, y, { width: CW * 0.45 });
+    doc
+      .font(bold ? 'Helvetica-Bold' : 'Helvetica')
+      .fontSize(10)
+      .fillColor(RJK.ink)
+      .text(String(v ?? '—'), margin + CW * 0.45, y, { width: CW * 0.55, align: 'right' });
+    y = Math.max(y + 18, doc.y + 6);
+  };
+
+  label(doc, 'Reversed payment', margin, y);
+  y += 18;
+  if (cn.originalReceipt) row('Original receipt', cn.originalReceipt);
+  if (docMeta.billingPeriod) row('Period', docMeta.billingPeriod);
+  row('Original date', longDate(cn.originalDate));
+  row('Credit note amount', amt(cn.originalAmount ?? docMeta.amount), true);
+
+  y += 12;
+  label(doc, 'Correction', margin, y);
+  y += 18;
+  const corrected = Number(cn.correctedAmount ?? docMeta.amountPaid) || 0;
+  if (corrected > 0) {
+    row('Corrected date', longDate(cn.correctedDate));
+    row('Corrected amount', amt(corrected), true);
+  } else {
+    row('Corrected amount', 'Reversed in full', true);
+  }
+  row('Balance after correction', amt(docMeta.remainingBalance));
+
+  y += 16;
+  label(doc, 'Reason', margin, y);
+  doc.font('Helvetica').fontSize(10).fillColor(RJK.ink).text(pdfText(cn.reason || docMeta.notes || '—'), margin, y + 14, { width: CW });
+
+  const sigY = Math.min(doc.y + 70, doc.page.height - 120);
+  const sigX = margin + CW - 160;
+  doc.rect(sigX, sigY, 160, 0.8).fill(RJK.ink);
+  doc.font('Helvetica').fontSize(8).fillColor(RJK.muted).text('Authorised signature', sigX, sigY + 6, { width: 160, align: 'center' });
+
+  footers(doc, { margin, companyName });
+  doc.end();
 }
 
 /* ------------------------------------------------------------------ A4 */
@@ -628,6 +708,12 @@ export function streamStatementPdf(res, statement, company = {}, opts = {}) {
       doc.y + 2,
       { width: boxX - margin - 20 },
     );
+  }
+  if (Number(cust.gracePeriodMonths) > 0) {
+    const g = Number(cust.gracePeriodMonths);
+    doc.text(`Grace period: ${g} month${g === 1 ? '' : 's'} before lease start`, margin, doc.y + 2, {
+      width: boxX - margin - 20,
+    });
   }
   if (cust.leaseEnd) {
     doc.text(`Lease end ${longDate(cust.leaseEnd)}`, margin, doc.y + 2, {

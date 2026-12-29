@@ -375,6 +375,7 @@ router.get(
         securityDepositHeld: meta.securityDepositHeld,
         securityDepositStatus: meta.securityDepositStatus,
         currency: meta.currency || null,
+        creditNote: row.type === 'CREDIT_NOTE' ? meta : null,
         createdAt: row.createdAt,
       },
       company,

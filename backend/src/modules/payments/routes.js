@@ -13,6 +13,12 @@ import {
 import { normalizePaymentMethod, pickPaymentDetails } from '../../utils/paymentMethod.js';
 import { ensurePaymentReceipt } from '../../services/financeReceipt.service.js';
 import { logActivity } from '../../services/activity.service.js';
+import { randomUUID } from 'node:crypto';
+import {
+  issueCreditNote,
+  parseCorrection,
+  serializeCreditNote,
+} from '../../services/creditNote.service.js';
 
 const router = Router();
 router.use(authenticate);
@@ -412,6 +418,122 @@ router.patch(
     });
 
     return success(res, serialize(payment));
+  }),
+);
+
+router.post(
+  '/:id/credit-note',
+  authorizePaymentVoid,
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.monthlyPayment.findUnique({
+      where: { id: req.params.id },
+      include: { ...partyInclude, allocations: { select: { id: true } } },
+    });
+    if (!existing) throw new AppError('Payment not found', 404);
+    const party = existing.tenant || existing.business;
+    const unit = party?.unit;
+    if (unit?.id) await assertUnitBuildingAccess(req.user, unit.id, req.user.buildingIds);
+    if (Number(existing.amountPaid) <= 0) {
+      throw new AppError('Payment has no recorded amount to reverse', 400);
+    }
+    if (existing.isAdvance || existing.allocations.length) {
+      throw new AppError('This month was paid from an advance receipt and cannot be reversed here', 400);
+    }
+
+    const due = Number(existing.amountDue);
+    const correction = parseCorrection(req.body || {}, {
+      amount: existing.amountPaid,
+      paymentDate: existing.paymentDate || existing.updatedAt,
+      maxAmount: due,
+    });
+    const next = correction.correctedAmount;
+    const remaining = Math.max(0, Math.round((due - next) * 100) / 100);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const creditNote = await issueCreditNote(tx, {
+        ...correction,
+        originalDate: existing.paymentDate || existing.updatedAt,
+        originalReceipt: existing.receiptNumber,
+        tenantId: existing.tenantId,
+        businessId: existing.businessId,
+        unitId: unit?.id || null,
+        customerName: existing.tenant?.fullName || existing.business?.businessName,
+        customerPhone: party?.phone || null,
+        billingPeriod: existing.month,
+        remainingBalance: remaining,
+        method: existing.method,
+        sourceType: 'MONTHLY_PAYMENT_CREDIT',
+        sourceId: randomUUID(),
+        createdById: req.user.id,
+        meta: { monthlyPaymentId: existing.id },
+      });
+
+      await tx.monthlyPaymentEvent.deleteMany({ where: { monthlyPaymentId: existing.id } });
+      const noteLine = `[CREDIT NOTE ${creditNote.number}] ${correction.reason}`;
+      let payment = await tx.monthlyPayment.update({
+        where: { id: existing.id },
+        data: {
+          amountPaid: next,
+          status: resolveStatus(due, next),
+          paymentDate: next > 0 ? correction.correctedDate : null,
+          notes: existing.notes ? `${existing.notes}\n${noteLine}` : noteLine,
+          recordedById: req.user.id,
+          ...(next > 0
+            ? {}
+            : {
+                method: null,
+                reference: null,
+                receivedByName: null,
+                agentName: null,
+                officeMpesaNumber: null,
+                receiptNumber: null,
+              }),
+        },
+        include: partyInclude,
+      });
+
+      if (next > 0) {
+        const event = await recordMonthlyPaymentEvent(tx, payment, {
+          amount: next,
+          paymentDate: correction.correctedDate,
+          notes: `Corrected by ${creditNote.number}`,
+          recordedById: req.user.id,
+        });
+        payment = await syncMonthlyPaymentReceipt(tx, payment, req.user.id, event);
+        await tx.monthlyPaymentEvent.update({
+          where: { id: event.id },
+          data: { receiptNumber: payment.receiptNumber },
+        });
+      }
+
+      await tx.financeDocument.updateMany({
+        where: { type: 'RECEIPT', sourceType: 'MONTHLY_PAYMENT', sourceId: existing.id },
+        data: {
+          amount: next,
+          amountPaid: next,
+          remainingBalance: remaining,
+          ...(next > 0 ? { paymentDate: correction.correctedDate } : {}),
+        },
+      });
+
+      await logActivity({
+        tx,
+        entityType: existing.tenantId ? 'TENANT' : 'BUSINESS',
+        entityId: existing.tenantId || existing.businessId,
+        unitId: unit?.id || null,
+        action: 'CREDIT_NOTE_ISSUED',
+        summary: `Credit note ${creditNote.number} issued (${existing.month}): ${correction.reason}`,
+        meta: { creditNoteId: creditNote.id, paymentId: existing.id },
+        actorId: req.user.id,
+      });
+      return { payment, creditNote };
+    });
+
+    return success(
+      res,
+      { ...serialize(result.payment), creditNote: serializeCreditNote(result.creditNote) },
+      201,
+    );
   }),
 );
 

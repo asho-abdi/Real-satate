@@ -12,6 +12,7 @@ import {
 } from '../../services/access.service.js';
 import { logActivity } from '../../services/activity.service.js';
 import { formatDateOnly, parseDateOnly } from '../../utils/dateOnly.js';
+import { normalizeGracePeriodMonths } from '../../utils/leaseTerm.js';
 
 const router = Router();
 router.use(authenticate);
@@ -41,6 +42,7 @@ function serialize(b) {
     discount: Number(b.discount || 0),
     securityDeposit: Number(b.securityDeposit || 0),
     gracePeriodDays: Number(b.gracePeriodDays || 0),
+    gracePeriodMonths: Number(b.gracePeriodMonths || 0),
     rentFreeMonths: Number(b.rentFreeMonths || 0),
     rentDueDay: b.rentDueDay ?? null,
     registeredAt: b.createdAt,
@@ -200,6 +202,7 @@ router.post(
           securityDeposit: Number(securityDeposit) || 0,
           paymentFrequency: freq(paymentFrequency),
           gracePeriodDays: Math.max(0, Number(gracePeriodDays) || 0),
+          gracePeriodMonths: normalizeGracePeriodMonths(req.body?.gracePeriodMonths),
           notes: notes ? String(notes).trim() : null,
           leaseStart: startDate,
           leaseEnd: endDate,
@@ -487,6 +490,9 @@ router.patch(
           ...(paymentFrequency !== undefined && { paymentFrequency: freq(paymentFrequency) }),
           ...(gracePeriodDays !== undefined && {
             gracePeriodDays: Math.max(0, Number(gracePeriodDays) || 0),
+          }),
+          ...(req.body?.gracePeriodMonths !== undefined && {
+            gracePeriodMonths: normalizeGracePeriodMonths(req.body.gracePeriodMonths),
           }),
           ...(notes !== undefined && { notes: notes ? String(notes).trim() : null }),
           ...(leaseStart !== undefined && { leaseStart: nextLeaseStart }),

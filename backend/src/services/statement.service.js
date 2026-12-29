@@ -2,6 +2,7 @@ import prisma from '../config/database.js';
 import { asNumber } from '../utils/paymentMethod.js';
 import { commercialTypeFromUsage } from '../utils/commercialType.js';
 import { formatDateOnly } from '../utils/dateOnly.js';
+import { serializeSaleLease } from '../utils/leaseTerm.js';
 import {
   dueDateForMonth,
   resolveDueDay,
@@ -475,6 +476,7 @@ export async function buildStatement(party, filters = {}) {
       leaseEnd: business.leaseEnd,
       registeredAt: business.createdAt,
       rentFreeMonths: Number(business.rentFreeMonths || 0),
+      gracePeriodMonths: Number(business.gracePeriodMonths || 0),
       monthlyRent: asNumber(business.monthlyRent) - asNumber(business.discount),
     };
     unit = business.unit;
@@ -599,15 +601,19 @@ export async function buildStatement(party, filters = {}) {
       where: { id: party.shopSaleId, deletedAt: null },
       include: {
         unit: { include: { building: true, floor: true } },
-        salePayments: { orderBy: { paymentDate: 'asc' } },
+        salePayments: { where: { reversedAt: null }, orderBy: { paymentDate: 'asc' } },
       },
     });
     if (!sale) return null;
+    const lease = serializeSaleLease(sale);
     customer = {
       id: sale.id,
       name: sale.buyerName,
       phone: sale.phone,
       type: 'buyer',
+      leaseStart: lease.leaseStart,
+      leaseEnd: lease.leaseEnd,
+      gracePeriodMonths: lease.gracePeriodMonths,
     };
     unit = sale.unit;
     const saleCurrency = normalizeSaleCurrency(sale.currency, sale.unit);
@@ -629,7 +635,9 @@ export async function buildStatement(party, filters = {}) {
     for (const sp of sale.salePayments) {
       push(lines, {
         date: sp.paymentDate,
-        description: 'Sale payment received',
+        description: String(sp.comment || '').startsWith('Corrected by ')
+          ? `Sale payment received (${sp.comment})`
+          : 'Sale payment received',
         type: 'PAYMENT',
         debit: 0,
         credit: asNumber(sp.amount),

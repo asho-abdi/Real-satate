@@ -14,6 +14,7 @@ import FinanceDocActions from '../../components/finance/FinanceDocActions.jsx';
 import { bookingDocPayload, rentPaymentDocPayload } from '../../utils/financeDocs.js';
 import { formatCurrency, formatDate, formatRoomLocation } from '../../utils/format.js';
 import { rentalApi } from '../../services/rentalApi.js';
+import CreditNoteModal from '../../components/finance/CreditNoteModal.jsx';
 
 export default function Payments() {
   const { globalSearch = '' } = useOutletContext() || {};
@@ -36,6 +37,7 @@ export default function Payments() {
   const [voidModal, setVoidModal] = useState(null);
   const [voidReason, setVoidReason] = useState('');
   const [voiding, setVoiding] = useState(false);
+  const [creditTarget, setCreditTarget] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -273,6 +275,24 @@ export default function Payments() {
                         {r.recordType === 'monthly' && (Number(r.amountPaid) || 0) > 0 ? (
                           <Button
                             size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              setCreditTarget({
+                                label: `${r.name} · ${r.period}`,
+                                amount: Number(r.amountPaid),
+                                paymentDate: r.date,
+                                currency: 'KES',
+                                maxAmount: Number(r.amountDue),
+                                submit: (payload) => rentalApi.creditNotePayment(r.id, payload),
+                              })
+                            }
+                          >
+                            Credit note
+                          </Button>
+                        ) : null}
+                        {r.recordType === 'monthly' && (Number(r.amountPaid) || 0) > 0 ? (
+                          <Button
+                            size="sm"
                             variant="danger-soft"
                             onClick={() => {
                               setVoidModal(r);
@@ -390,6 +410,8 @@ export default function Payments() {
           </div>
         ) : null}
       </Modal>
+
+      <CreditNoteModal target={creditTarget} onClose={() => setCreditTarget(null)} onDone={load} />
 
       <Modal
         open={Boolean(voidModal)}

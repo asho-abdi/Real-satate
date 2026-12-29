@@ -22,6 +22,12 @@ import {
 } from '../../utils/paymentMethod.js';
 import { ensurePaymentReceipt } from '../../services/financeReceipt.service.js';
 import { normalizeSaleCurrency, saleCurrencyForUnit } from '../../utils/saleCurrency.js';
+import { saleLeaseFields, serializeSaleLease } from '../../utils/leaseTerm.js';
+import {
+  issueCreditNote,
+  parseCorrection,
+  serializeCreditNote,
+} from '../../services/creditNote.service.js';
 
 const router = Router();
 router.use(authenticate);
@@ -33,8 +39,9 @@ const saleInclude = {
       floor: { select: { id: true, name: true, level: true } },
     },
   },
-  salePayments: { orderBy: { paymentDate: 'asc' } },
+  salePayments: { where: { reversedAt: null }, orderBy: { paymentDate: 'asc' } },
   maintenancePayments: { orderBy: { month: 'desc' }, take: 24 },
+  financeDocuments: { where: { type: 'CREDIT_NOTE' }, orderBy: { createdAt: 'desc' } },
 };
 
 function serialize(s, ownerCharges = []) {
@@ -51,8 +58,11 @@ function serialize(s, ownerCharges = []) {
   const commercialType =
     s.unit?.commercialType ||
     (usage === 'SHOP' || usage === 'OFFICE' ? usage : null);
+  const { financeDocuments, ...rest } = s;
   return {
-    ...s,
+    ...rest,
+    ...serializeSaleLease(s),
+    creditNotes: (financeDocuments || []).map(serializeCreditNote),
     commercialType,
     salePrice,
     currency: normalizeSaleCurrency(s.currency, s.unit),
@@ -230,7 +240,8 @@ router.post(
     const paymentMethodValue = normalizePaymentMethod(paymentMethod, { fallback: 'CASH' });
     const payDetails =
       paid > 0 ? pickPaymentDetails(req.body || {}, paymentMethodValue) : { method: paymentMethodValue };
-    const month = currentMonthKey(saleDate);
+    const lease = saleLeaseFields(req.body || {});
+    const month = currentMonthKey(lease.leaseStart || saleDate);
     const maint = Math.max(0, Number(monthlyMaintenance) || 0);
 
     const created = await prisma.$transaction(async (tx) => {
@@ -252,6 +263,7 @@ router.post(
           monthlyMaintenance: maint,
           maintenanceDueDay: Math.min(28, Math.max(1, Number(maintenanceDueDay) || 1)),
           notes: notes ? String(notes).trim() : null,
+          ...lease,
         },
       });
 
@@ -375,6 +387,134 @@ router.post(
     });
 
     return success(res, serialize(updated), 201);
+  }),
+);
+
+/**
+ * Reverse a sale payment with a credit note and optionally re-post it
+ * with a corrected amount and/or date.
+ */
+router.post(
+  '/:id/payments/:paymentId/credit-note',
+  authorize('businesses:update'),
+  asyncHandler(async (req, res) => {
+    const sale = await prisma.shopSale.findFirst({
+      where: { id: req.params.id, deletedAt: null },
+      include: { unit: { select: { usage: true, commercialType: true, roomNumber: true } } },
+    });
+    if (!sale) throw new AppError('Shop sale not found', 404);
+    await assertUnitBuildingAccess(req.user, sale.unitId, req.user.buildingIds);
+
+    const currency = normalizeSaleCurrency(sale.currency, sale.unit);
+    const price = Number(sale.salePrice);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const payment = await tx.shopSalePayment.findFirst({
+        where: { id: req.params.paymentId, saleId: sale.id },
+      });
+      if (!payment) throw new AppError('Sale payment not found', 404);
+      if (payment.reversedAt) throw new AppError('This payment was already reversed', 409);
+
+      const fresh = await tx.shopSale.findUnique({ where: { id: sale.id } });
+      const current = Number(fresh.amountPaid || 0);
+      const without = Math.max(0, Math.round((current - Number(payment.amount)) * 100) / 100);
+      const correction = parseCorrection(req.body || {}, {
+        amount: payment.amount,
+        paymentDate: payment.paymentDate,
+        maxAmount: price - without,
+      });
+      const next = Math.round((without + correction.correctedAmount) * 100) / 100;
+      const remaining = Math.max(0, Math.round((price - next) * 100) / 100);
+
+      const creditNote = await issueCreditNote(tx, {
+        ...correction,
+        originalDate: payment.paymentDate,
+        originalReceipt: payment.receiptNumber,
+        currency,
+        shopSaleId: sale.id,
+        unitId: sale.unitId,
+        customerName: sale.buyerName,
+        customerPhone: sale.phone || null,
+        remainingBalance: remaining,
+        method: payment.method,
+        sourceType: 'SHOP_SALE_PAYMENT',
+        sourceId: payment.id,
+        createdById: req.user.id || null,
+      });
+
+      const reversed = await tx.shopSalePayment.updateMany({
+        where: { id: payment.id, reversedAt: null },
+        data: { reversedAt: new Date(), creditNoteNumber: creditNote.number },
+      });
+      if (reversed.count !== 1) throw new AppError('This payment was already reversed', 409);
+
+      if (correction.correctedAmount > 0) {
+        const replacement = await tx.shopSalePayment.create({
+          data: {
+            saleId: sale.id,
+            amount: correction.correctedAmount,
+            method: payment.method,
+            paymentDate: correction.correctedDate,
+            reference: payment.reference,
+            receivedByName: payment.receivedByName,
+            agentName: payment.agentName,
+            officeMpesaNumber: payment.officeMpesaNumber,
+            comment: `Corrected by ${creditNote.number}`,
+            recordedById: req.user.id || null,
+          },
+        });
+        const receipt = await ensurePaymentReceipt(tx, {
+          sourceType: 'SHOP_SALE_PAYMENT',
+          sourceId: replacement.id,
+          shopSaleId: sale.id,
+          unitId: sale.unitId,
+          customerName: sale.buyerName,
+          customerPhone: sale.phone || null,
+          amount: correction.correctedAmount,
+          amountPaid: correction.correctedAmount,
+          remainingBalance: remaining,
+          currentCharges: price,
+          previousBalance: Math.max(0, Math.round((price - without) * 100) / 100),
+          method: payment.method,
+          reference: payment.reference,
+          paymentDate: correction.correctedDate,
+          description: `Sale payment received (corrected by ${creditNote.number})`,
+          createdById: req.user.id || null,
+          meta: { currency, creditNoteNumber: creditNote.number },
+        });
+        if (receipt?.number) {
+          await tx.shopSalePayment.update({
+            where: { id: replacement.id },
+            data: { receiptNumber: receipt.number },
+          });
+        }
+      }
+
+      const updated = await tx.shopSale.update({
+        where: { id: sale.id },
+        data: { amountPaid: next, paymentStatus: derivePaymentStatus(next, price) },
+        include: saleInclude,
+      });
+
+      await logActivity({
+        tx,
+        entityType: 'SHOP_SALE',
+        entityId: sale.id,
+        unitId: sale.unitId,
+        action: 'CREDIT_NOTE_ISSUED',
+        summary: `Credit note ${creditNote.number} issued: ${correction.reason}`,
+        meta: { creditNoteId: creditNote.id, paymentId: payment.id, ...creditNote.meta },
+        actorId: req.user.id,
+      });
+
+      return { updated, creditNote };
+    });
+
+    return success(
+      res,
+      { ...serialize(result.updated), creditNote: serializeCreditNote(result.creditNote) },
+      201,
+    );
   }),
 );
 
@@ -515,6 +655,7 @@ router.patch(
           ...(ownershipStatus !== undefined && {
             ownershipStatus: String(ownershipStatus).toUpperCase(),
           }),
+          ...saleLeaseFields(req.body || {}, existing),
         },
         include: saleInclude,
       });

@@ -24,6 +24,15 @@ import IdentityDocumentField from '../../components/ui/IdentityDocumentField.jsx
 import PaymentMethodFields from '../../components/payments/PaymentMethodFields.jsx';
 import StatementModal from '../../components/finance/StatementModal.jsx';
 import { useBuildingWorkspaceOptional } from '../../context/BuildingWorkspaceContext.jsx';
+import CreditNoteModal, { CreditNoteList } from '../../components/finance/CreditNoteModal.jsx';
+import { GracePeriodSelect, LeaseTermSelect, SaleLeaseFields } from '../../components/rentals/LeaseTermFields.jsx';
+import {
+  DEFAULT_LEASE_TERM_YEARS,
+  gracePeriodLabel,
+  inferLeaseTermYears,
+  leaseEndForTerm,
+} from '../../utils/leaseTerm.js';
+import { formatDateOnly } from '../../utils/dateOnly.js';
 
 const emptyForm = {
   dealType: 'RENTAL',
@@ -36,6 +45,8 @@ const emptyForm = {
   leaseStart: '',
   leaseEnd: '',
   rentFreeMonths: '0',
+  leaseTermYears: '',
+  gracePeriodMonths: '0',
   salePrice: '',
   saleDate: '',
   amountPaid: '',
@@ -43,6 +54,14 @@ const emptyForm = {
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+function withRentalTerm(prev, patch) {
+  const next = { ...prev, ...patch };
+  if (next.leaseTermYears && next.leaseStart) {
+    next.leaseEnd = leaseEndForTerm(next.leaseStart, next.leaseTermYears);
+  }
+  return next;
+}
 
 function typeLabel(commercialType) {
   return String(commercialType || '').toUpperCase() === 'OFFICE' ? 'Office' : 'Shop';
@@ -335,6 +354,13 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
           saleDate: form.saleDate,
           amountPaid: Number(form.amountPaid) || 0,
           monthlyMaintenance: Number(form.monthlyMaintenance) || 0,
+          ...(form.leaseStart
+            ? {
+                leaseStart: form.leaseStart,
+                leaseTermYears: Number(form.leaseTermYears) || DEFAULT_LEASE_TERM_YEARS,
+              }
+            : {}),
+          gracePeriodMonths: Number(form.gracePeriodMonths) || 0,
           ...identity,
         });
         toast.success(`${typeLabel(expectedUsage)} sale recorded`);
@@ -401,6 +427,9 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
       monthlyRent: String(biz.monthlyRent ?? ''),
       discount: biz.discount ?? 0,
       leaseStart: biz.leaseStart || '',
+      leaseEnd: biz.leaseEnd || '',
+      leaseTermYears: inferLeaseTermYears(biz.leaseStart, biz.leaseEnd),
+      gracePeriodMonths: String(biz.gracePeriodMonths || 0),
       identityDocument: biz.identityDocument || null,
       identityDocumentName: biz.identityDocumentName || null,
     });
@@ -680,6 +709,7 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
                   value={form.amountPaid}
                   onChange={(e) => setForm({ ...form, amountPaid: e.target.value })}
                 />
+                <SaleLeaseFields value={form} onChange={setForm} />
                 <Input
                   label="Owner service fee (monthly, KES)"
                   type="number"
@@ -706,14 +736,23 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
                   label="Lease start (commencement)"
                   type="date"
                   value={form.leaseStart}
-                  onChange={(e) => setForm({ ...form, leaseStart: e.target.value })}
+                  onChange={(e) => setForm(withRentalTerm(form, { leaseStart: e.target.value }))}
                   hint="Actual lease start — can be historical. Registration date is separate."
+                />
+                <LeaseTermSelect
+                  allowCustom
+                  value={form.leaseTermYears}
+                  onChange={(leaseTermYears) => setForm(withRentalTerm(form, { leaseTermYears }))}
                 />
                 <Input
                   label="Lease end"
                   type="date"
                   value={form.leaseEnd}
-                  onChange={(e) => setForm({ ...form, leaseEnd: e.target.value })}
+                  onChange={(e) => setForm({ ...form, leaseEnd: e.target.value, leaseTermYears: '' })}
+                />
+                <GracePeriodSelect
+                  value={form.gracePeriodMonths}
+                  onChange={(gracePeriodMonths) => setForm({ ...form, gracePeriodMonths })}
                 />
                 <Select
                   label="Rent-free months"
@@ -858,7 +897,8 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
                     {formatCurrency(b.monthlyRent)}
                     {b.discount ? ` (−${formatCurrency(b.discount)})` : ''} · Since{' '}
                     {formatDate(b.leaseStart)}
-                    {b.leaseEnd ? ` · Ended ${formatDate(b.leaseEnd)}` : ''}
+                    {b.leaseEnd ? ` · ${b.status === 'Active' ? 'Lease ends' : 'Ended'} ${formatDate(b.leaseEnd)}` : ''}
+                    {b.gracePeriodMonths ? ` · ${gracePeriodLabel(b.gracePeriodMonths)}` : ''}
                   </p>
                   {b.identityDocument ? (
                     <div className="mb-2">
@@ -946,7 +986,17 @@ export default function CommercialRentals({ initialFilter = 'ALL' }) {
             />
             <Input label="Monthly rent" type="number" value={editForm.monthlyRent} onChange={(e) => setEditForm({ ...editForm, monthlyRent: e.target.value })} />
             <Input label="Discount" type="number" value={editForm.discount} onChange={(e) => setEditForm({ ...editForm, discount: e.target.value })} />
-            <Input label="Lease start" type="date" value={editForm.leaseStart} onChange={(e) => setEditForm({ ...editForm, leaseStart: e.target.value })} />
+            <Input label="Lease start" type="date" value={editForm.leaseStart} onChange={(e) => setEditForm(withRentalTerm(editForm, { leaseStart: e.target.value }))} />
+            <LeaseTermSelect
+              allowCustom
+              value={editForm.leaseTermYears}
+              onChange={(leaseTermYears) => setEditForm(withRentalTerm(editForm, { leaseTermYears }))}
+            />
+            <Input label="Lease end" type="date" value={editForm.leaseEnd} onChange={(e) => setEditForm({ ...editForm, leaseEnd: e.target.value, leaseTermYears: '' })} />
+            <GracePeriodSelect
+              value={editForm.gracePeriodMonths}
+              onChange={(gracePeriodMonths) => setEditForm({ ...editForm, gracePeriodMonths })}
+            />
           </div>
         ) : null}
       </Modal>
@@ -1047,6 +1097,49 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
     notes: '',
   });
   const [saving, setSaving] = useState(false);
+  const [creditTarget, setCreditTarget] = useState(null);
+  const [leaseModal, setLeaseModal] = useState(null);
+  const [leaseForm, setLeaseForm] = useState({ leaseStart: '', leaseTermYears: '10', gracePeriodMonths: '0' });
+
+  const openCreditNote = (sale, payment) => {
+    setCreditTarget({
+      label: sale.buyerName,
+      amount: payment.amount,
+      paymentDate: payment.paymentDate,
+      currency: saleCurrencyOf(sale),
+      maxAmount: Math.round((Number(sale.balance || 0) + Number(payment.amount)) * 100) / 100,
+      submit: (payload) => rentalApi.creditNoteShopSalePayment(sale.id, payment.id, payload),
+    });
+  };
+
+  const openLease = (sale) => {
+    const sold = formatDateOnly(sale.saleDate);
+    setLeaseModal(sale);
+    setLeaseForm({
+      leaseStart: sale.leaseStart || (sold && sold < '2025-02-01' ? '2025-01-01' : sold),
+      leaseTermYears: String(sale.leaseTermYears || DEFAULT_LEASE_TERM_YEARS),
+      gracePeriodMonths: String(sale.gracePeriodMonths || 0),
+    });
+  };
+
+  const saveLease = async () => {
+    if (!leaseModal) return;
+    setSaving(true);
+    try {
+      await rentalApi.updateShopSale(leaseModal.id, {
+        leaseStart: leaseForm.leaseStart || null,
+        leaseTermYears: Number(leaseForm.leaseTermYears) || DEFAULT_LEASE_TERM_YEARS,
+        gracePeriodMonths: Number(leaseForm.gracePeriodMonths) || 0,
+      });
+      toast.success('Lease terms saved');
+      setLeaseModal(null);
+      await onRefresh();
+    } catch (err) {
+      toast.error(err.message || 'Could not save lease terms');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const openSalePay = (sale) => {
     setPayModal(sale);
@@ -1172,6 +1265,18 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                     {s.phone ? ` · ${s.phone}` : ''}
                     {s.saleDate ? ` · Sold ${formatDate(s.saleDate)}` : ''}
                   </p>
+                  {s.leaseStart || s.gracePeriodMonths ? (
+                    <p className="mt-1 text-sm text-[var(--text-muted)]">
+                      {[
+                        s.leaseStart
+                          ? `${s.leaseTermYears}-year lease · ${formatDate(s.leaseStart)} – ${formatDate(s.leaseEnd)}`
+                          : null,
+                        gracePeriodLabel(s.gracePeriodMonths) || null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {s.unit?.id ? (
@@ -1182,6 +1287,9 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                       Open profile
                     </Link>
                   ) : null}
+                  <Button variant="secondary" onClick={() => openLease(s)}>
+                    Lease terms
+                  </Button>
                   <Button variant="secondary" onClick={() => openSalePay(s)}>
                     Sale payment
                   </Button>
@@ -1215,9 +1323,14 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Sale payments</p>
                       <ul className="space-y-1 text-sm">
                         {s.salePayments.map((p) => (
-                          <li key={p.id} className="flex justify-between gap-2 border-b border-[var(--border)] py-1">
-                            <span>{formatDate(p.paymentDate)} · {p.paymentMethod || '—'}</span>
-                            <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(s))}</span>
+                          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] py-1">
+                            <span>{formatDate(p.paymentDate)} · {p.method || p.paymentMethod || '—'}</span>
+                            <span className="flex items-center gap-2">
+                              <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(s))}</span>
+                              <Button size="xs" variant="ghost" onClick={() => openCreditNote(s, p)}>
+                                Credit note
+                              </Button>
+                            </span>
                           </li>
                         ))}
                       </ul>
@@ -1250,10 +1363,31 @@ function SoldShopsPanel({ sales, onRefresh, emptyMessage, kind = 'Shop' }) {
                   ) : null}
                 </div>
               ) : null}
+              <CreditNoteList notes={s.creditNotes} currency={saleCurrencyOf(s)} />
             </Card>
           );
         })}
       </div>
+
+      <CreditNoteModal target={creditTarget} onClose={() => setCreditTarget(null)} onDone={onRefresh} />
+
+      <Modal
+        open={Boolean(leaseModal)}
+        onClose={() => !saving && setLeaseModal(null)}
+        title="Lease terms"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setLeaseModal(null)} disabled={saving}>Cancel</Button>
+            <Button onClick={saveLease} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          </div>
+        }
+      >
+        {leaseModal ? (
+          <div className="grid gap-4">
+            <SaleLeaseFields value={leaseForm} onChange={setLeaseForm} />
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={Boolean(payModal)}

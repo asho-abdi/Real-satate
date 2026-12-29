@@ -252,6 +252,7 @@ function mapBusiness(b) {
     monthlyRent: Number(b.monthlyRent),
     discount: Number(b.discount) || 0,
     rentFreeMonths: Number(b.rentFreeMonths || 0),
+    gracePeriodMonths: Number(b.gracePeriodMonths || 0),
     rentDueDay: b.rentDueDay ?? null,
     registeredAt: isoDate(b.registeredAt || b.createdAt),
     leaseStart: isoDate(b.leaseStart),
@@ -483,6 +484,12 @@ export const rentalApi = {
       officeMpesaNumber: data.officeMpesaNumber || null,
     }),
   updateShopSale: (id, data) => patch(`/shop-sales/${id}`, data),
+  creditNoteShopSalePayment: (id, paymentId, data) =>
+    post(`/shop-sales/${id}/payments/${paymentId}/credit-note`, {
+      amount: Number(data.amount),
+      paymentDate: data.paymentDate,
+      reason: data.reason,
+    }),
 
   listExpenses: (params) => get('/expenses', params),
   getExpenseSummary: () => get('/expenses/summary'),
@@ -704,6 +711,7 @@ export const rentalApi = {
       securityDeposit: Number(payload.securityDeposit) || 0,
       paymentFrequency: payload.paymentFrequency || 'MONTHLY',
       gracePeriodDays: Number(payload.gracePeriodDays) || 0,
+      gracePeriodMonths: Number(payload.gracePeriodMonths) || 0,
       ...(payload.rentFreeMonths !== undefined && {
         rentFreeMonths: Number(payload.rentFreeMonths) || 0,
       }),
@@ -754,6 +762,9 @@ export const rentalApi = {
       ...(payload.notes !== undefined && { notes: payload.notes }),
       ...(payload.leaseStart !== undefined && { leaseStart: payload.leaseStart }),
       ...(payload.leaseEnd !== undefined && { leaseEnd: payload.leaseEnd || null }),
+      ...(payload.gracePeriodMonths !== undefined && {
+        gracePeriodMonths: Number(payload.gracePeriodMonths) || 0,
+      }),
     }).then(mapBusiness),
 
   getUnitProfile: (id) => get(`/unit-profiles/${id}`),
@@ -845,6 +856,12 @@ export const rentalApi = {
       }),
       ...(payload.notes !== undefined && { notes: payload.notes }),
     }).then(mapPayment),
+  creditNotePayment: (id, data) =>
+    post(`/payments/${id}/credit-note`, {
+      amount: Number(data.amount),
+      paymentDate: data.paymentDate,
+      reason: data.reason,
+    }),
   voidPayment: (id, payload) =>
     patch(`/payments/${id}/void`, { reason: payload?.reason || '' }).then(mapPayment),
 

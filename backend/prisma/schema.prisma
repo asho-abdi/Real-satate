@@ -104,6 +104,7 @@ enum DepositTxnType {
 enum FinanceDocType {
   INVOICE
   RECEIPT
+  CREDIT_NOTE
 }
 
 enum Gender {
@@ -544,6 +545,8 @@ model Business {
   securityDeposit      Decimal           @default(0) @db.Decimal(12, 2)
   paymentFrequency     PaymentFrequency  @default(MONTHLY)
   gracePeriodDays      Int               @default(0)
+  /// Grace months granted before leaseStart (e.g. fit-out period).
+  gracePeriodMonths    Int               @default(0)
   rentFreeMonths       Int               @default(0)
   rentDueDay           Int?
   notes                String?
@@ -783,6 +786,11 @@ model ShopSale {
   ownershipStatus      OwnershipStatus  @default(ACTIVE_OWNER)
   monthlyMaintenance   Decimal          @default(0) @db.Decimal(12, 2)
   maintenanceDueDay    Int              @default(1)
+  /// Lease term attached to the purchase (typically 10 years).
+  leaseStart           DateTime?
+  leaseTermYears       Int?
+  /// Grace months granted before leaseStart.
+  gracePeriodMonths    Int              @default(0)
   notes                String?
   deletedAt            DateTime?
   createdAt            DateTime         @default(now())
@@ -812,6 +820,9 @@ model ShopSalePayment {
   receiptNumber String?
   comment      String?
   recordedById String?       @db.Uuid
+  /// Set when a credit note reversed this payment; reversed rows are excluded from totals.
+  reversedAt   DateTime?
+  creditNoteNumber String?
   createdAt    DateTime      @default(now())
 
   sale       ShopSale @relation(fields: [saleId], references: [id], onDelete: Cascade)

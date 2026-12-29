@@ -248,6 +248,7 @@ router.get(
       prisma.shopSalePayment.findMany({
         where: {
           paymentDate: { gte: start, lte: end },
+          reversedAt: null,
           sale: {
             deletedAt: null,
             ...unitBuildingFilter(buildingIds),

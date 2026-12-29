@@ -3,11 +3,12 @@ import prisma from '../config/database.js';
 /**
  * Allocate the next sequential document number inside a transaction.
  * @param {import('@prisma/client').Prisma.TransactionClient} tx
- * @param {'INVOICE'|'RECEIPT'|'TXN'} key
+ * @param {'INVOICE'|'RECEIPT'|'CREDIT_NOTE'|'TXN'} key
  */
 export async function nextDocumentNumber(tx, key) {
   const year = new Date().getFullYear();
-  const prefix = key === 'INVOICE' ? 'INV' : key === 'RECEIPT' ? 'RCP' : 'TXN';
+  const prefix =
+    key === 'INVOICE' ? 'INV' : key === 'RECEIPT' ? 'RCP' : key === 'CREDIT_NOTE' ? 'CN' : 'TXN';
 
   const row = await tx.documentSequence.upsert({
     where: { key_year: { key, year } },

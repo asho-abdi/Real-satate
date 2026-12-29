@@ -9,6 +9,8 @@ import { assertUnitBuildingAccess } from '../../services/access.service.js';
 import { listUnitActivity } from '../../services/activity.service.js';
 import { currentMonthKey } from '../../utils/rent.js';
 import { commercialTypeFromUsage } from '../../utils/commercialType.js';
+import { serializeSaleLease } from '../../utils/leaseTerm.js';
+import { serializeCreditNote } from '../../services/creditNote.service.js';
 import {
   computeLeaseFinancials,
   money,
@@ -79,6 +81,7 @@ function serializeLease(row, kind, charges = []) {
     securityDeposit: money(row.securityDeposit),
     paymentFrequency: row.paymentFrequency || 'MONTHLY',
     gracePeriodDays: row.gracePeriodDays || 0,
+    gracePeriodMonths: row.gracePeriodMonths || 0,
     notes: row.notes || null,
     leaseStart: row.leaseStart,
     leaseEnd: row.leaseEnd,
@@ -141,7 +144,8 @@ router.get(
         shopSales: {
           where: { deletedAt: null },
           include: {
-            salePayments: { orderBy: { paymentDate: 'desc' } },
+            salePayments: { where: { reversedAt: null }, orderBy: { paymentDate: 'desc' } },
+            financeDocuments: { where: { type: 'CREDIT_NOTE' }, orderBy: { createdAt: 'desc' } },
             maintenancePayments: { orderBy: { month: 'desc' } },
           },
           orderBy: { saleDate: 'desc' },
@@ -306,6 +310,9 @@ router.get(
       activeSale: activeSale
         ? {
             ...activeSale,
+            financeDocuments: undefined,
+            ...serializeSaleLease(activeSale),
+            creditNotes: (activeSale.financeDocuments || []).map(serializeCreditNote),
             salePrice: money(activeSale.salePrice),
             currency: activeSale.currency || 'KES',
             amountPaid: money(activeSale.amountPaid),

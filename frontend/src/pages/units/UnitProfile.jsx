@@ -18,6 +18,8 @@ import { rentalApi } from '../../services/rentalApi.js';
 import PaymentMethodFields from '../../components/payments/PaymentMethodFields.jsx';
 import FinanceDocActions from '../../components/finance/FinanceDocActions.jsx';
 import { rentPaymentDocPayload } from '../../utils/financeDocs.js';
+import CreditNoteModal, { CreditNoteList } from '../../components/finance/CreditNoteModal.jsx';
+import { gracePeriodLabel } from '../../utils/leaseTerm.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -166,6 +168,7 @@ export default function UnitProfile() {
     notes: '',
   });
   const [docForm, setDocForm] = useState({ category: 'LEASE_AGREEMENT', notes: '', file: null });
+  const [creditTarget, setCreditTarget] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -729,7 +732,7 @@ export default function UnitProfile() {
                 <div><dt className="text-[var(--text-muted)]">Start</dt><dd className="font-medium">{formatDate(lease.leaseStart)}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">End</dt><dd className="font-medium">{lease.leaseEnd ? formatDate(lease.leaseEnd) : '—'}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Frequency</dt><dd className="font-medium">{lease.paymentFrequency}</dd></div>
-                <div><dt className="text-[var(--text-muted)]">Grace period</dt><dd className="font-medium">{lease.gracePeriodDays} days</dd></div>
+                <div><dt className="text-[var(--text-muted)]">Grace period</dt><dd className="font-medium">{lease.gracePeriodMonths ? `${gracePeriodLabel(lease.gracePeriodMonths)} before start` : `${lease.gracePeriodDays} days`}</dd></div>
                 <div className="sm:col-span-2"><dt className="text-[var(--text-muted)]">Notes</dt><dd className="font-medium">{lease.notes || '—'}</dd></div>
               </dl>
             </Card>
@@ -740,6 +743,15 @@ export default function UnitProfile() {
                 <div><dt className="text-[var(--text-muted)]">Sale date</dt><dd className="font-medium">{formatDate(profile.activeSale.saleDate)}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Sale price</dt><dd className="font-medium">{formatSaleMoney(profile.activeSale.salePrice, saleCurrencyOf(profile.activeSale))}</dd></div>
                 <div><dt className="text-[var(--text-muted)]">Balance</dt><dd className="font-medium">{formatSaleMoney(profile.activeSale.balance, saleCurrencyOf(profile.activeSale))}</dd></div>
+                {profile.activeSale.leaseStart ? (
+                  <div>
+                    <dt className="text-[var(--text-muted)]">{profile.activeSale.leaseTermYears}-year lease</dt>
+                    <dd className="font-medium">{formatDate(profile.activeSale.leaseStart)} – {formatDate(profile.activeSale.leaseEnd)}</dd>
+                  </div>
+                ) : null}
+                {profile.activeSale.gracePeriodMonths ? (
+                  <div><dt className="text-[var(--text-muted)]">Grace period</dt><dd className="font-medium">{gracePeriodLabel(profile.activeSale.gracePeriodMonths)}</dd></div>
+                ) : null}
               </dl>
             </Card>
           ) : (
@@ -815,13 +827,34 @@ export default function UnitProfile() {
             ) : (
               <ul className="space-y-2 text-sm">
                 {profile.activeSale.salePayments.map((p) => (
-                  <li key={p.id} className="flex justify-between gap-2 border-b border-[var(--border)] py-2">
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] py-2">
                     <span>{formatDate(p.paymentDate)} · {p.method || p.paymentMethod || '—'}</span>
-                    <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(profile.activeSale))}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="font-medium">{formatSaleMoney(p.amount, saleCurrencyOf(profile.activeSale))}</span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          const sale = profile.activeSale;
+                          setCreditTarget({
+                            label: sale.buyerName,
+                            amount: Number(p.amount),
+                            paymentDate: p.paymentDate,
+                            currency: saleCurrencyOf(sale),
+                            maxAmount: Math.round((Number(sale.balance || 0) + Number(p.amount)) * 100) / 100,
+                            submit: (payload) => rentalApi.creditNoteShopSalePayment(sale.id, p.id, payload),
+                          });
+                        }}
+                      >
+                        Credit note
+                      </Button>
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
+            <CreditNoteList notes={profile.activeSale?.creditNotes} currency={saleCurrencyOf(profile.activeSale)} />
+            <CreditNoteModal target={creditTarget} onClose={() => setCreditTarget(null)} onDone={load} />
           </Card>
 
           <Card
